@@ -1,0 +1,9 @@
+*
+!package.json
+!package-lock.json
+!LICENSE
+!engine/
+!setup/
+!templates/
+!dashboard/server.js
+!dashboard/ui/

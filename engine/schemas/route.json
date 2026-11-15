@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "required": [
+    "add",
+    "reason"
+  ],
+  "properties": {
+    "add": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reason": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "main_branch": "main",
+  "test_command": "npm test",
+  "test_paths": [":(glob)**/*.test.*", ":(glob)**/*.spec.*", ":(glob)**/__tests__/**", ":(glob)tests/**", ":(glob)e2e/**"],
+
+  "tools": {
+    "builder": [
+      "Read", "Edit", "Write", "Glob", "Grep", "Agent", "Skill", "TodoWrite",
+      "Bash(git diff *)", "Bash(git status *)", "Bash(git log *)", "Bash(git show *)",
+      "Bash(npm test *)", "Bash(npm run lint *)", "Bash(npm run typecheck *)", "Bash(npx prisma migrate dev *)"
+    ],
+    "reviewer": [
+      "Read", "Glob", "Grep", "Agent", "Skill",
+      "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git blame *)"
+    ]
+  },
+
+  "models": {
+    "builder": "",
+    "writer": "",
+    "reviewer": "",
+    "adjudicate": "",
+    "router": "claude-haiku-5-5",
+    "review-core": ""
+  },
+
+  "limits": {
+    "review_rounds": 3,
+    "test_rounds": 5,
+    "max_cost_per_run_usd": 10,
+    "max_cost_usd": 60
+  },
+
+  "router": { "model_assist": true },
+
+  "bundles": {
+    "core": {
+      "always": true,
+      "description": "Spec conformance, repo conventions, reuse and simplicity, error handling, baseline security, new dependencies, docs"
+    },
+    "frontend": {
+      "paths": ["apps/web/*", "packages/ui/*", "*.tsx", "*.css", "*.scss"],
+      "description": "Design system and tokens, component reuse, measurements, UI states, responsive layout, accessibility, i18n, client performance and security"
+    },
+    "backend": {
+      "paths": ["apps/api/*", "packages/server/*", "*/routes/*", "*/services/*", "*/jobs/*"],
+      "description": "Layering, API contract, authn/authz and tenant scoping, validation, concurrency and idempotency, jobs, external calls, observability, server performance"
+    },
+    "data": {
+      "paths": ["*migrations/*", "*.sql", "*/models/*", "*schema.prisma", "*/repositories/*"],
+      "when_flags": ["data_model_change"],
+      "description": "Schema conventions, migration safety and deploy order, indexes and query patterns, integrity constraints, privacy and retention"
+    },
+    "infra": {
+      "paths": ["Dockerfile*", "docker-compose*", "*.tf", "deploy/*", "helm/*", "k8s/*", ".github/workflows/*", "*.env.example"],
+      "description": "Multi-pod runtime safety, config and secrets, probes and shutdown, resources and scaling, rollout and rollback, CI gates, cost"
+    },
+    "architecture": {
+      "when_flags": ["multi_phase", "data_model_change"],
+      "description": "Whole change set against architecture.md: boundaries, dependency direction, consistency with existing patterns, readiness for later phases"
+    }
+  }
+}

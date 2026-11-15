@@ -1,0 +1,34 @@
+# sgb-orchestrator __SGB_VERSION__: the dashboard (workflow editor and active runs) in Docker.
+#
+# Start it with ./sgb-orchestrator/sgb up, which sets the variables below. It's published on
+# 127.0.0.1 only and holds no Claude login or credentials: it reads and writes the files under
+# sgb-orchestrator/workflows/ and sgb-orchestrator/tasks/. Runs happen on your machine
+# (./sgb-orchestrator/sgb run <task>), with your own Claude Code.
+services:
+  dashboard:
+    image: ${SGB_IMAGE:?start the dashboard with ./sgb-orchestrator/sgb up}
+    command: ["dashboard", "--no-open", "--host", "0.0.0.0", "--port", "${SGB_PORT:-4317}"]
+    working_dir: /work
+    user: "${SGB_UID:-1000}:${SGB_GID:-1000}"
+    volumes:
+      - ..:/work
+    ports:
+      - "127.0.0.1:${SGB_PORT:-4317}:${SGB_PORT:-4317}"
+    environment:
+      SGB_USER: ${SGB_USER:-}
+      SGB_DASHBOARD_TOKEN: ${SGB_DASHBOARD_TOKEN:?start the dashboard with ./sgb-orchestrator/sgb up}
+      SGB_PORT: ${SGB_PORT:-4317}
+      SGB_WATCH: ${SGB_WATCH:-poll}
+      HOME: /tmp
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.SGB_PORT+'/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

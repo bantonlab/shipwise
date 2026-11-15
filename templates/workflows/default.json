@@ -1,0 +1,163 @@
+{
+  "name": "default",
+  "description": "Spec, plan, build, review, tests, QA, then the suggestion loop. Edit it in the dashboard (Workflow Setup).",
+  "start": "spec",
+  "nodes": [
+    {
+      "id": "spec",
+      "type": "gate",
+      "title": "Spec approval",
+      "file": "spec.md",
+      "key": "status",
+      "approve": "approved",
+      "message": "Review {spec} and approve it. To change it, edit the file."
+    },
+    {
+      "id": "plan",
+      "type": "skill",
+      "title": "Plan",
+      "skill": "plan",
+      "session": "builder",
+      "prompt": "Spec: {spec}. Tasks: {tasks}. Explore the repository as needed. If tasks.md has no tasks yet, write phased checkbox tasks into it. Don't write code yet."
+    },
+    {
+      "id": "build",
+      "type": "skill",
+      "title": "Build",
+      "session": "builder",
+      "prompt": "Implement every unchecked task in {tasks}, phase by phase, following CLAUDE.md and {task}/architecture.md if it exists. Tick each task as you finish it. Run lint, typecheck and relevant quick tests as you go. Don't commit.",
+      "skill": "build"
+    },
+    {
+      "id": "review",
+      "type": "review",
+      "title": "Review",
+      "bundles": "auto",
+      "rounds": 3,
+      "commit": true
+    },
+    {
+      "id": "tests",
+      "type": "command",
+      "title": "Tests",
+      "run": "{test_command}"
+    },
+    {
+      "id": "fix",
+      "type": "skill",
+      "title": "Fix tests",
+      "session": "builder",
+      "prompt": "The test suite is failing. Output: {last_log} (read the end first). Fix the implementation. Don't modify, skip or delete tests. If a test contradicts {spec}, leave it unchanged and report blocked with the reason. Don't commit.",
+      "skill": "build"
+    },
+    {
+      "id": "qa",
+      "type": "gate",
+      "title": "QA",
+      "file": "tasks.md",
+      "key": "qa",
+      "approve": "signed-off",
+      "changes": "changes_requested",
+      "message": "Test the feature. Approve to sign off, or request changes describing what's wrong; each becomes a task."
+    },
+    {
+      "id": "retro",
+      "type": "skill",
+      "title": "Retro",
+      "skill": "retro",
+      "session": "fresh",
+      "prompt": "Consolidate what this work taught into suggestions for CLAUDE.md and .claude/skills/. Sources: suggestions already in {task}/suggestions.md (it may not exist), tasks a person added in {tasks}, and disputes in {task}/reviews/. Apply the Suggestions rules in CLAUDE.md strictly. Rewrite {task}/suggestions.md as: frontmatter \"status: pending\", a \"# Suggestions\" heading, then one line per suggestion: - [ ] Suggestion of addition to <target> - \"<text>\", followed by an indented line \"  - Why: <what prompted it>\". Don't edit CLAUDE.md or any skill."
+    },
+    {
+      "id": "learn",
+      "type": "gate",
+      "title": "Adopt suggestions",
+      "file": "suggestions.md",
+      "key": "status",
+      "approve": "approved",
+      "changes": "skipped",
+      "message": "Tick the suggestions to adopt in {task}/suggestions.md (edit the wording freely), then approve. Request changes to adopt none."
+    },
+    {
+      "id": "apply",
+      "type": "skill",
+      "title": "Apply learnings",
+      "session": "fresh",
+      "commit": true,
+      "prompt": "Apply each ticked ([x]) suggestion in {task}/suggestions.md to its target file (CLAUDE.md or .claude/skills/<name>/SKILL.md), using the wording as the person left it. Keep it brief: one line, under the right heading, sharpening an existing line rather than duplicating it. Ignore unticked lines. Change nothing else."
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "title": "Done"
+    }
+  ],
+  "edges": [
+    {
+      "from": "spec",
+      "to": "plan",
+      "on": "approved"
+    },
+    {
+      "from": "plan",
+      "to": "build",
+      "on": "pass"
+    },
+    {
+      "from": "build",
+      "to": "review",
+      "on": "pass"
+    },
+    {
+      "from": "review",
+      "to": "tests",
+      "on": "pass"
+    },
+    {
+      "from": "tests",
+      "to": "qa",
+      "on": "pass"
+    },
+    {
+      "from": "tests",
+      "to": "fix",
+      "on": "fail",
+      "max": 5
+    },
+    {
+      "from": "fix",
+      "to": "tests",
+      "on": "pass"
+    },
+    {
+      "from": "qa",
+      "to": "retro",
+      "on": "approved"
+    },
+    {
+      "from": "qa",
+      "to": "build",
+      "on": "changes"
+    },
+    {
+      "from": "retro",
+      "to": "learn",
+      "on": "pass"
+    },
+    {
+      "from": "learn",
+      "to": "apply",
+      "on": "approved"
+    },
+    {
+      "from": "learn",
+      "to": "done",
+      "on": "changes"
+    },
+    {
+      "from": "apply",
+      "to": "done",
+      "on": "pass"
+    }
+  ]
+}

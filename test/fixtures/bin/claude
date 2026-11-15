@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+// @ts-check
+/**
+ * A fake `claude` for the smoke tests. It answers `claude -p <prompt> --json-schema <schema> …`
+ * with a reply shaped by the schema's `required` keys, and makes the file edits the engine's
+ * prompts ask for (ticking tasks, a source change, retro's suggestions.md, applying learnings),
+ * so a task can travel through a whole workflow without a model.
+ *
+ * FAKE_CLAUDE_DIR (optional): a folder for control files and a call log.
+ *   escalate-once   if present, the next adjudicator escalates one finding (then it's removed)
+ *   block-once      if present, the next Skill step reports blocked (then it's removed)
+ *   calls.log       one line per call: the schema's required keys
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const argv = process.argv.slice(2);
+const flag = (/** @type {string} */ name) => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const prompt = flag('-p') ?? '';
+const schema = JSON.parse(flag('--json-schema') ?? '{}');
+const required = /** @type {string[]} */ (schema.required ?? []);
+const key = [...required].sort().join(',');
+const ctl = process.env.FAKE_CLAUDE_DIR;
+if (ctl) {
+  fs.mkdirSync(ctl, { recursive: true });
+  fs.appendFileSync(path.join(ctl, 'calls.log'), `${key}\n`);
+}
+
+/** First path in the prompt ending with the given file name. @param {string} file */
+const pathOf = (file) => prompt.match(new RegExp(`(\\S+/${file.replace('.', '\\.')})`))?.[1];
+const write = (/** @type {string} */ p, /** @type {string} */ s) => {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, s);
+};
+const suggestion = (/** @type {string} */ text, /** @type {string} */ why) => [{ target: 'CLAUDE.md', text, why }];
+
+/** @type {any} */
+let out;
+switch (key) {
+  case 'notes,status': { // done: every Skill step
+    if (/Write or revise (\S+)\/architecture\.md/.test(prompt)) {
+      const f = /** @type {string} */ (pathOf('architecture.md'));
+      const prev = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
+      const notes = prev.match(/## Human notes[\s\S]*/)?.[0] ?? '';
+      write(f, `---\nstatus: draft\n---\n\n# Architecture\n\nA \`widgets\` table and a service.\n\n${notes}`);
+    } else if (/Implement every unchecked task in (\S+?tasks\.md)/.test(prompt)) {
+      const f = /** @type {string} */ (prompt.match(/Implement every unchecked task in (\S+?tasks\.md)/)?.[1]);
+      write(f, fs.readFileSync(f, 'utf8').replace(/^(\s*)- \[ \]/gm, '$1- [x]'));
+      const src = path.join('src', 'feature.js');
+      const prev = fs.existsSync(src) ? fs.readFileSync(src, 'utf8') : '';
+      write(src, `${prev}export const step${prev.split('\n').length} = true;\n`);
+    } else if (/Write (\S+)\/summary\.md/.test(prompt)) {
+      write(/** @type {string} */ (pathOf('summary.md')), '---\nstatus: pending\n---\n\n# Summary\n\n## Data model\n\n| table | change |\n|---|---|\n| widgets | new |\n');
+    } else if (/Rewrite (\S+suggestions\.md) as/.test(prompt)) {
+      write(/** @type {string} */ (prompt.match(/Rewrite (\S+suggestions\.md) as/)?.[1]), [
+        '---', 'status: pending', '---', '', '# Suggestions', '',
+        '- [ ] Suggestion of addition to CLAUDE.md - "Name new tables in the plural"',
+        '  - Why: build correction',
+        '- [ ] Suggestion of addition to .claude/skills/review-data/SKILL.md - "Check soft-delete rules before modelling deletes"',
+        '  - Why: escalation data-1',
+        '',
+      ].join('\n'));
+    } else if (/Apply each ticked/.test(prompt)) {
+      const sugg = /** @type {string} */ (pathOf('suggestions.md'));
+      const ticked = fs.readFileSync(sugg, 'utf8').split('\n').filter((l) => /^\s*- \[[xX]\]/.test(l));
+      for (const l of ticked) fs.appendFileSync('CLAUDE.md', `- ${l.match(/- "(.*)"/)?.[1] ?? l}\n`);
+    }
+    const block = ctl && path.join(ctl, 'block-once');
+    out = block && fs.existsSync(block) ? (fs.rmSync(block), { status: 'blocked', notes: 'fake: blocked on purpose' }) : { status: 'complete', notes: 'fake: done' };
+    if (/Implement every unchecked task/.test(prompt)) out.suggestions = suggestion('Name new tables in the plural', 'build: human note');
+    break;
+  }
+
+  case 'add,reason': // router
+    out = { add: [], reason: 'fake router: path rules are enough' };
+    break;
+
+  case 'bundle,findings': { // every reviewer
+    const bundle = prompt.match(/Set bundle to "([^"]+)"/)?.[1] ?? 'core';
+    out = {
+      bundle,
+      findings: bundle === 'tests' ? [] : [{ id: `${bundle}-1`, rule: 'CORE-01', severity: 'minor', confidence: 'high', file: 'src/feature.js', line: 1, issue: `fake ${bundle} finding`, fix: 'rename it' }],
+    };
+    if (bundle === 'core') out.suggestions = suggestion('Export one thing per module', 'core-1');
+    break;
+  }
+
+  case 'confirmed,escalate,rejected': { // adjudicator
+    const once = ctl && path.join(ctl, 'escalate-once');
+    const escalate = !!(once && fs.existsSync(once));
+    if (escalate && once) fs.rmSync(once);
+    out = {
+      confirmed: [{ id: 'core-1', rule: 'CORE-01', severity: 'minor', confidence: 'high', file: 'src/feature.js', line: 1, issue: 'fake core finding', fix: 'rename it', bundle: 'core', merged_ids: ['data-1'] }],
+      rejected: [{ id: 'architecture-1', reason: 'fake: out of scope' }],
+      escalate: escalate ? [{ id: 'data-1', reason: 'spec is ambiguous', question: 'Should widgets be soft-deleted or removed?' }] : [],
+      suggestions: suggestion('Check soft-delete rules in the spec before modelling deletes', 'escalation data-1'),
+    };
+    break;
+  }
+
+  case 'disputed,fixed': // builder fixes, arch revise, test fixes
+    out = { fixed: ['core-1'], disputed: [] };
+    break;
+
+  default:
+    process.stderr.write(`fake claude: no reply for schema keys [${key}]\n`);
+    process.exit(1);
+}
+
+process.stdout.write(JSON.stringify({
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  session_id: 'fake-session-1',
+  total_cost_usd: 0.0125,
+  structured_output: out,
+}));

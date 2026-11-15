@@ -1,0 +1,135 @@
+{
+  "type": "object",
+  "required": [
+    "confirmed",
+    "rejected",
+    "escalate"
+  ],
+  "properties": {
+    "confirmed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "severity",
+          "confidence",
+          "file",
+          "issue",
+          "bundle"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string",
+            "description": "Skill check ID, e.g. FE-03"
+          },
+          "severity": {
+            "enum": [
+              "blocker",
+              "major",
+              "minor",
+              "nit"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "bundle": {
+            "type": "string"
+          },
+          "merged_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "rejected": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "escalate": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "reason",
+          "question"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string",
+            "description": "The decision the human needs to make"
+          }
+        }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "description": "General rules only, per the Suggestions rules in CLAUDE.md. Usually empty.",
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "text"
+        ],
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "CLAUDE.md or .claude/skills/<name>/SKILL.md"
+          },
+          "text": {
+            "type": "string",
+            "description": "One general rule or rationale, one line"
+          },
+          "why": {
+            "type": "string",
+            "description": "The correction or finding that prompted it"
+          }
+        }
+      }
+    }
+  }
+}

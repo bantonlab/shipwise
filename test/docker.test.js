@@ -66,7 +66,7 @@ test('docker mode: init, CLI and editor in containers, runs on the host', { skip
   const init = spawnSync('docker', ['run', '--rm', '--user', uid, '-v', `${root}:/work`, '-e', `SGB_IMAGE_DEFAULT=${IMAGE}`, IMAGE, 'init', '--docker'], { encoding: 'utf8' });
   assert.equal(init.status, 0, init.stderr);
   assert.match(init.stdout, /Docker mode/);
-  for (const f of ['config.json', 'sgb', 'compose.yaml', `tasks/${USER}/README.md`]) assert.ok(fs.existsSync(path.join(root, 'sgb-orchestrator', f)), f);
+  for (const f of ['config.json', 'sgb', 'compose.yaml', `tasks/${USER}/README.md`, `tasks/${USER}/tasks.md`, `tasks/${USER}/specs/README.md`]) assert.ok(fs.existsSync(path.join(root, 'sgb-orchestrator', f)), f);
   const cfgFile = path.join(root, 'sgb-orchestrator', 'config.json');
   fs.writeFileSync(cfgFile, fs.readFileSync(cfgFile, 'utf8').replace('"npm test"', '"true"'));
 
@@ -84,11 +84,11 @@ test('docker mode: init, CLI and editor in containers, runs on the host', { skip
   const wf = {
     start: 'spec',
     nodes: [
-      { id: 'spec', type: 'gate', file: 'spec.md', key: 'status', approve: 'approved' },
-      { id: 'build', type: 'skill', prompt: 'Implement every unchecked task in {tasks}.' },
+      { id: 'spec', type: 'gate', message: 'Approve {task}.' },
+      { id: 'build', type: 'skill', prompt: 'Implement every unchecked item in {task}.' },
       { id: 'tests', type: 'command', run: '{test_command}' },
-      { id: 'qa', type: 'gate', file: 'tasks.md', key: 'qa', approve: 'signed-off' },
-      { id: 'end', type: 'end' },
+      { id: 'qa', type: 'gate' },
+      { id: 'end', type: 'end', keep: true },
     ],
     edges: [
       { from: 'spec', to: 'build', on: 'approved' }, { from: 'build', to: 'tests', on: 'pass' },
@@ -99,18 +99,18 @@ test('docker mode: init, CLI and editor in containers, runs on the host', { skip
   assert.equal(fs.statSync(path.join(root, 'sgb-orchestrator/workflows/short.json')).uid, process.getuid?.());
 
   // CLI commands run in the container
-  let r = sgb(['new', 'widgets', '--workflow', 'short']);
+  let r = sgb(['new', 'Widgets', '--workflow', 'short']);
   assert.equal(r.status, 0, r.stderr);
   r = sgb(['status']);
-  assert.match(r.stdout, /widgets\s+short\s+spec draft/);
+  assert.match(r.stdout, /Task 1\s+Widgets\s+short\s+not started/);
 
   // a run on this machine; it waits at gates while decisions come from the dashboard
   let out = '';
-  const run = spawn(path.join(root, 'sgb-orchestrator', 'sgb'), ['run', 'widgets'], { cwd: root, env: env({ SGB_GATE_POLL: '0.3' }) });
+  const run = spawn(path.join(root, 'sgb-orchestrator', 'sgb'), ['run', '1'], { cwd: root, env: env({ SGB_GATE_POLL: '0.3' }) });
   run.stdout?.on('data', (x) => (out += x));
   run.stderr?.on('data', (x) => (out += x));
   const exited = new Promise((res) => run.once('close', res));
-  const T = `/api/runs/${USER}/widgets`;
+  const T = `/api/runs/${USER}/task-1`;
   /** @param {string} node */
   const waitAt = (node) => until(async () => {
     const x = (await c.get(T)).data;
@@ -128,7 +128,8 @@ test('docker mode: init, CLI and editor in containers, runs on the host', { skip
   // everything the containers wrote belongs to this user, and no lock is left behind
   const foreign = execFileSync('find', [path.join(root, 'sgb-orchestrator'), '!', '-user', String(process.getuid?.())], { encoding: 'utf8' }).trim();
   assert.equal(foreign, '', 'files not owned by this user');
-  assert.ok(!fs.existsSync(path.join(taskPath(root, 'widgets'), 'runs', 'run.lock')));
+  assert.ok(!fs.existsSync(path.join(taskPath(root, 1), 'raw', 'run.lock')));
+  assert.match(fs.readFileSync(path.join(root, 'sgb-orchestrator', 'tasks', USER, 'tasks.md'), 'utf8'), /## Task 1: Widgets[\s\S]*- \[x\]/);
 
   // down stops the editor container
   r = sgb(['down']);

@@ -13,24 +13,24 @@ getting it wrong.
 3. **Name real things.** Use real paths, helpers, components, tokens, commands and
    values: "Spacing uses `space.*` from `packages/ui/tokens.ts`; the scale is 4/8/12/16/24/32",
    not "use consistent spacing".
-4. **Give each check a stable ID**, such as `FE-07`. Findings cite the ID, so you can
-   later see which checks fire and which never do.
+4. **Give each check a stable ID**, such as `FE-07`. Review feedback cites the ID, so you
+   can later see which checks fire and which never do.
 5. **Point to the source of truth instead of copying it.** Write "Compare against
    `docs/api-conventions.md`" rather than pasting the document in.
-6. **Leave out output format, process and the suggestion rules.** The orchestrator's
-   prompt and `--json-schema` define the output, and the CLAUDE.md Suggestions section
-   defines how to suggest additions. Skills don't repeat either.
+6. **Leave out output format and process.** The orchestrator's prompt and `--json-schema`
+   define the reply (outcome, feedback, decisions), so skills don't repeat them.
 7. **Leave out shared facts.** Deployment topology and environments go in CLAUDE.md,
    which every session loads.
-8. **Write the description for routing, not marketing.** Describe what the skill reviews
-   and when it applies, so a person running it by hand also picks the right one.
+8. **Write the description for choosing, not marketing.** Describe what the skill reviews
+   and when it applies. A review step can list several skills and the reviewer uses the
+   ones whose area the change touches, so the description and Scope line decide that.
 
 ## Review skill skeleton
 
 ```markdown
 ---
 name: review-frontend
-description: Review a staged frontend change set in this repo for design system, component reuse, measurements, UI states, accessibility and client-side risks.
+description: Review a frontend change in this repo for design system, component reuse, measurements, UI states, accessibility and client-side risks.
 ---
 
 Scope: files under apps/web/ and packages/ui/. Out of scope: backend, data, infra.
@@ -55,7 +55,7 @@ Checks
 ```markdown
 ---
 name: summary
-description: Write sgb-orchestrator/tasks/<user>/<task>/summary.md for human review of the data model and the overall approach.
+description: Write sgb-orchestrator/tasks/<user>/runs/task-<N>/summary.md for human review of the data model and the overall approach.
 ---
 
 Sections, in order:

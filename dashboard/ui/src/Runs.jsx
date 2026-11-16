@@ -48,7 +48,7 @@ export function Runs({ user, task }) {
         </div>
         <ErrorNote error={error} />
         {data && !runs.length && (
-          <p className="muted small pad-s">No runs. Create a task with <code>sgb new &lt;task&gt;</code> and start it with <code>sgb run &lt;task&gt;</code>.</p>
+          <p className="muted small pad-s">No tasks. Add one at the top of your <code>tasks.md</code> (or <code>sgb new "&lt;title&gt;"</code>) and start it with <code>sgb run &lt;N&gt;</code>.</p>
         )}
         <ul>
           {runs.map((r) => {
@@ -56,7 +56,7 @@ export function Runs({ user, task }) {
             return (
               <li key={r.rel}>
                 <a href={runHref(r.user, r.task)} className={`run-item ${active ? 'active' : ''}`}>
-                  <span className="run-name">{all && <span className="muted">{r.user}/</span>}{r.task}</span>
+                  <span className="run-name" title={r.title}>{all && <span className="muted">{r.user}/</span>}Task {r.number}{r.title && <span className="muted">: {r.title}</span>}</span>
                   <span className="run-meta">
                     {r.waiting_on ? <Chip tone={r.waiting_kind === 'stuck' ? 'red' : 'amber'}>waiting</Chip>
                       : r.running ? <Chip tone="blue"><span className="spinner" aria-hidden /> running</Chip>
@@ -88,12 +88,12 @@ function RunView({ user, task }) {
     <div className="run-main">
       <header className="run-head">
         <div>
-          <h1>{task}</h1>
-          <span className="muted">{user} · workflow <a href={`#/setup/${encodeURIComponent(run.workflow)}`}>{run.workflow}</a> · {money(run.cost)} · {ago(run.lastActivity)}</span>
+          <h1>Task {run.number}{run.title && `: ${run.title}`}</h1>
+          <span className="muted">{user} · {run.tasksFile ?? 'not in tasks.md'} · workflow <a href={`#/setup/${encodeURIComponent(run.workflow)}`}>{run.workflow}</a> · {money(run.cost)} · {ago(run.lastActivity)}</span>
         </div>
         {run.running ? <Chip tone="blue"><span className="spinner" aria-hidden /> running ({run.running.by})</Chip>
           : run.done ? <Chip tone="green"><Icon name="check" size={12} /> done</Chip>
-          : <CopyCmd cmd={`sgb run ${task}`} label="Not running. Resume with" />}
+          : <CopyCmd cmd={`sgb run ${run.number}`} label={run.lastActivity ? 'Not running. Resume with' : 'Not started. Start with'} />}
       </header>
       <div className="run-grid" style={{ '--runside-w': `${sideW}px` }}>
         <ResizeHandle name="runSide" edge="left" width={sideW} onChange={setSideW} label="run panel" />
@@ -106,6 +106,8 @@ function RunView({ user, task }) {
         </div>
         <div className="run-side">
           <div ref={panel}>{run.waiting ? <Decision run={run} base={base} step={step} /> : <StepNow run={run} step={step} />}</div>
+          <RunNotes run={run} />
+          {run.section && <div className="card pad-m"><Doc text={run.section} /></div>}
           <RunLog lines={run.log} />
         </div>
       </div>
@@ -116,15 +118,16 @@ function RunView({ user, task }) {
 function RunDiagram({ wf, layout, run, onWaitingClick }) {
   const flow = useReactFlow();
   const visited = useMemo(() => new Set(run.visited), [run.visited]);
+  const skipped = useMemo(() => new Set(run.skipped ?? []), [run.skipped]);
   const pos = useMemo(() => Object.fromEntries(wf.nodes.map((n, i) => [n.id, layout[n.id] ?? fallbackPosition(i)])), [wf, layout]);
   const nodes = useMemo(() => wf.nodes.map((n) => {
-    let status = visited.has(n.id) ? 'done' : undefined;
+    let status = skipped.has(n.id) ? 'skipped' : visited.has(n.id) ? 'done' : undefined;
     if (n.id === run.node && !run.done) {
       status = run.waiting === 'stuck' ? 'stuck' : run.waiting ? 'waiting' : run.running ? 'running' : 'current';
     }
     if (run.done && n.id === run.node) status = 'done';
     return { id: n.id, type: 'step', position: pos[n.id], data: { step: n, isStart: wf.start === n.id, status }, draggable: false, connectable: false };
-  }), [wf, pos, visited, run]);
+  }), [wf, pos, visited, skipped, run]);
   const edges = useMemo(() => toEdges(wf, pos, { taken: new Set(run.taken), dim: true }), [wf, pos, run.taken]);
   useEffect(() => {
     const n = pos[run.node];
@@ -141,8 +144,32 @@ function RunDiagram({ wf, layout, run, onWaitingClick }) {
   );
 }
 
+/** What the agent decided for this run, and what the last step passed on. */
+function RunNotes({ run }) {
+  const decided = Object.entries(run.flags ?? {}).filter(([, v]) => v).map(([k]) => k);
+  if (!decided.length && !run.feedback) return null;
+  return (
+    <div className="card pad-m">
+      {decided.length > 0 && <p className="small"><span className="muted">Decided: </span>{decided.map((d) => <Chip key={d} tone="amber">{d}</Chip>)}</p>}
+      {run.feedback && (
+        <>
+          <p className="muted small">Feedback from {run.feedback.from}</p>
+          <Doc text={run.feedback.text} />
+        </>
+      )}
+    </div>
+  );
+}
+
 function StepNow({ run, step }) {
-  if (run.done) return <div className="card pad-m"><h3>Done</h3><p className="muted small">The run reached an End step.</p></div>;
+  if (run.done) {
+    return (
+      <div className="card pad-m">
+        <h3>Done</h3>
+        {run.result ? <p>{run.result}</p> : <p className="muted small">The run reached an End step.</p>}
+      </div>
+    );
+  }
   return (
     <div className="card pad-m">
       <h3>{step?.title ?? run.node}</h3>
@@ -182,7 +209,7 @@ function Decision({ run, base, step }) {
       </div>
       {mode && (
         <form className="note-form" onSubmit={(e) => { e.preventDefault(); act('changes'); }}>
-          <label className="small muted" htmlFor="note">The note becomes a task in tasks.md for the builder.</label>
+          <label className="small muted" htmlFor="note">The note becomes a checkbox under Task {run.number} in tasks.md for the builder.</label>
           <textarea id="note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
           <div className="row">
             <Button tone="primary" type="submit" busy={state.busy} disabled={!note.trim()}>{stuck ? 'Add note and run again' : 'Request changes'}</Button>
@@ -191,7 +218,7 @@ function Decision({ run, base, step }) {
         </form>
       )}
       <ErrorNote error={state.error} />
-      {!run.running && <p className="muted small">This run isn't running, so your decision is saved for when it resumes (<code>sgb run {run.task}</code>).</p>}
+      {!run.running && <p className="muted small">This run isn't running, so your decision is saved for when it resumes (<code>sgb run {run.number}</code>).</p>}
     </div>
   );
 }

@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PKG, SgbError } from './paths.js';
+import { findTask } from './tasks.js';
 
 /** Engine exit codes (see factory.sh). */
 export const EXIT = { DONE: 0, ERROR: 1, WAITING: 10 };
@@ -14,8 +15,8 @@ export const EXIT = { DONE: 0, ERROR: 1, WAITING: 10 };
  * @param {import('./paths.js').Task} task @param {{ wait?: boolean }} [opts] wait: false exits 10 at the first wait
  */
 export function engineCommand(task, opts = {}) {
-  if (!fs.existsSync(path.join(task.abs, 'spec.md'))) {
-    throw new SgbError(`${task.rel}/spec.md not found. Create the task with sgb new ${task.name}`, 409);
+  if (!findTask(task.root, task.user, task.number) && !fs.existsSync(path.join(task.abs, 'state.json'))) {
+    throw new SgbError(`there's no "## Task ${task.number}" in your tasks.md or its archive. Add it at the top of tasks.md, or run sgb new "<title>"`, 404);
   }
   return {
     command: 'bash',
@@ -24,8 +25,7 @@ export function engineCommand(task, opts = {}) {
   };
 }
 
-/** What the CLI prints when the engine stops at a wait with --no-wait. @param {string} rel */
-export function waitingMessage(rel) {
-  const n = path.basename(rel);
+/** What the CLI prints when the engine stops at a wait with --no-wait. @param {number} n the task number */
+export function waitingMessage(n) {
   return `\nWaiting on you. Decide with sgb approve ${n} or sgb changes ${n} "<note>", then sgb run ${n}`;
 }

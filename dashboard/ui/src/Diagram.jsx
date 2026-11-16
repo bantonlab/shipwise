@@ -3,9 +3,10 @@ import { Handle, MarkerType, Position } from '@xyflow/react';
 import { memo } from 'react';
 import { Icon } from './ui.jsx';
 
+// review is how a read-only Skill step looks (and a palette preset for one)
 export const TYPE_META = {
-  skill: { label: 'Skill', icon: 'skill', hint: 'One Claude run, with a skill and/or a prompt' },
-  review: { label: 'Review', icon: 'review', hint: 'Review skills in parallel, an adjudicator, then fixes' },
+  skill: { label: 'Skill', icon: 'skill', hint: 'One Claude run with skills and/or a prompt' },
+  review: { label: 'Review', icon: 'review', hint: 'A fresh, read-only Claude run over the changes so far' },
   command: { label: 'Command', icon: 'command', hint: 'A shell command, such as the tests' },
   gate: { label: 'Gate', icon: 'gate', hint: 'Waits for a person to approve or request changes' },
   end: { label: 'End', icon: 'end', hint: 'The run is done' },
@@ -13,25 +14,32 @@ export const TYPE_META = {
 
 export const OUTCOME_LABEL = { pass: 'pass', fail: 'fail', approved: 'approved', changes: 'changes' };
 
+/** The look of a step: a read-only Skill step is a review. */
+export const stepKind = (s) => (s.type === 'skill' && s.readOnly ? 'review' : s.type);
+
 /** One line under the title that says what the step does. */
 export function stepSummary(s) {
   switch (s.type) {
-    case 'skill': return [s.skill ? `skill: ${s.skill}` : 'prompt only', s.session === 'fresh' ? 'fresh' : 'builder'].join(' · ');
-    case 'review': return `${Array.isArray(s.bundles) ? s.bundles.join(', ') : 'auto bundles'} · ≤${s.rounds ?? 3} rounds`;
+    case 'skill': {
+      const skills = [...(s.skills ?? []), ...(s.skill ? [s.skill] : [])];
+      return [skills.length ? skills.join(', ') : 'prompt only', s.readOnly ? null : s.session === 'fresh' ? 'fresh' : 'builder'].filter(Boolean).join(' · ');
+    }
     case 'command': return s.run || 'no command';
-    case 'gate': return s.file ? `${s.file} · ${s.key}: ${s.approve}` : 'not set up';
+    case 'gate': return 'waits for you';
+    case 'end': return s.keep ? 'keeps the run folder' : 'removes the run folder';
     default: return '';
   }
 }
 
-const STATUS_TEXT = { done: 'done', running: 'running', waiting: 'waiting on you', stuck: 'needs you', current: 'stopped here' };
+const STATUS_TEXT = { done: 'done', running: 'running', waiting: 'waiting on you', stuck: 'needs you', current: 'stopped here', skipped: 'skipped' };
 
 export const StepNode = memo(function StepNode({ data, selected }) {
   const { step, isStart, status, problem } = data;
   if (!step) return null;
-  const meta = TYPE_META[step.type] ?? TYPE_META.skill;
+  const kind = stepKind(step);
+  const meta = TYPE_META[kind] ?? TYPE_META.skill;
   return (
-    <div className={`step type-${step.type} ${status ? `st-${status}` : ''} ${selected ? 'is-selected' : ''} ${problem ? 'has-problem' : ''}`}>
+    <div className={`step type-${kind} ${status ? `st-${status}` : ''} ${selected ? 'is-selected' : ''} ${problem ? 'has-problem' : ''}`}>
       {['t', 'r', 'b', 'l'].map((id) => (
         <Handle key={id} id={id} type="source" position={{ t: Position.Top, r: Position.Right, b: Position.Bottom, l: Position.Left }[id]} />
       ))}
@@ -42,6 +50,7 @@ export const StepNode = memo(function StepNode({ data, selected }) {
         {status === 'running' && <span className="spinner" aria-hidden />}
         {status === 'done' && <span className="step-done"><Icon name="check" size={13} /></span>}
       </div>
+      {step.when && <div className="step-when" title={`Runs only when "${step.when}" was decided`}>if {step.when}</div>}
       <div className="step-sub">{status && STATUS_TEXT[status] && status !== 'done' ? STATUS_TEXT[status] : stepSummary(step) || meta.label}</div>
     </div>
   );

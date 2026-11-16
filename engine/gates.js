@@ -5,19 +5,42 @@
  * Each action returns the lines the CLI prints; failures throw SgbError.
  *
  * A run waits in two situations (see engine/factory.sh):
- *   - at a gate step: the decision is the gate's frontmatter key (e.g. status: approved in spec.md)
- *   - after an outcome the workflow has no arrow for ("stuck"): the decision goes in
- *     runs/decision.json, "pass" to continue as passed or "retry" to run the step again
+ *   - at a gate step
+ *   - after an outcome the workflow has no arrow for ("stuck")
+ * Either way the decision goes in the run folder's raw/decision.json, `{ node, outcome, note }`:
+ * approved | changes at a gate, pass | retry when stuck. The waiting engine reads it and removes
+ * it; if no engine is running, the next `sgb run` picks it up. A note from "request changes"
+ * becomes a checkbox at the end of the task's section in tasks.md, and the engine passes it to
+ * the next step as feedback.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendLine, readFrontmatter, setFrontmatter } from './frontmatter.js';
-import { PKG, SgbError, insideTasks, isInstalled, resolveTask, taskDir, taskFile } from './paths.js';
+import { SgbError, isInstalled, taskFile } from './paths.js';
 import { readState } from './state.js';
-import { loadWorkflow, taskWorkflowName } from './workflow.js';
+import { addTask, addTaskNote, findTask, sectionWorkflow } from './tasks.js';
+import { loadWorkflow } from './workflow.js';
 
 /** @typedef {import('./paths.js').Task} Task */
 /** @typedef {import('./workflow.js').Step} Step */
+
+const DECISION = path.join('raw', 'decision.json');
+
+/** The workflow a task runs: the one its run started with, else its `Workflow:` line. @param {Task} task */
+export function taskWorkflowName(task) {
+  const state = readState(task.abs);
+  if (state?.workflow) return state.workflow;
+  return sectionWorkflow(findTask(task.root, task.user, task.number)?.text ?? '');
+}
+
+/** The decision recorded for a step and not yet taken by the engine. @param {Task} task @param {string} node */
+export function pendingDecision(task, node) {
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(task.abs, DECISION), 'utf8'));
+    return d?.node === node && typeof d.outcome === 'string' ? /** @type {string} */ (d.outcome) : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Where a task is: its workflow, current step, and whether it waits on a person.
@@ -26,75 +49,71 @@ import { loadWorkflow, taskWorkflowName } from './workflow.js';
  */
 export function taskPosition(task) {
   const state = readState(task.abs);
-  const name = state?.workflow ?? taskWorkflowName(task.abs);
+  const name = taskWorkflowName(task);
   const { workflow } = loadWorkflow(task.root, name);
   const nodeId = state?.node ?? workflow.start;
   const step = workflow.nodes.find((n) => n.id === nodeId) ?? null;
   /** @type {'gate' | 'stuck' | null} */
   let waiting = null;
-  if (state?.waiting_kind === 'stuck') waiting = 'stuck';
-  else if (step?.type === 'gate' && !gateDecision(task, step)) waiting = 'gate';
-  return { state, workflowName: name, workflow, nodeId, step, waiting, reason: state?.waiting_on ?? null };
+  if (pendingDecision(task, nodeId)) waiting = null;
+  else if (state?.waiting_kind === 'stuck') waiting = 'stuck';
+  // a gate waits once the engine says so (it may still skip it); before any run, a start gate waits
+  else if (step?.type === 'gate' && (!state || state.waiting_kind === 'gate')) waiting = 'gate';
+  const canChange = waiting === 'stuck' || (waiting === 'gate' && workflow.edges.some((e) => e.from === nodeId && e.on === 'changes'));
+  return { state, workflowName: name, workflow, nodeId, step, waiting, canChange, reason: state?.waiting_on ?? null };
 }
 
-/** The decision recorded in a gate's file, if any. @param {Task} task @param {Step} step */
-export function gateDecision(task, step) {
-  const v = readFrontmatter(path.join(task.abs, /** @type {string} */ (step.file)), /** @type {string} */ (step.key));
-  if (v && v === step.approve) return 'approved';
-  if (v && step.changes && v === step.changes) return 'changes';
-  return null;
-}
-
-/** @param {Task} task @param {'pass' | 'retry'} outcome */
-function decide(task, outcome) {
-  const file = taskFile(task, path.join('runs', 'decision.json'));
+/** @param {Task} task @param {string} node @param {'approved' | 'changes' | 'pass' | 'retry'} outcome @param {string} [note] */
+function decide(task, node, outcome, note) {
+  const file = taskFile(task, DECISION);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify({ outcome, at: new Date().toISOString() })}\n`);
+  fs.writeFileSync(file, `${JSON.stringify({ node, outcome, ...(note ? { note } : {}), at: new Date().toISOString() })}\n`);
 }
+
+/** @param {Task} task */
+const label = (task) => `Task ${task.number}`;
 
 /** @param {ReturnType<typeof taskPosition>} pos @param {Task} task */
 function notWaiting(pos, task) {
   const where = pos.step?.title ?? pos.nodeId;
-  return new SgbError(`${task.name} isn't waiting on you (step: ${where}). Run sgb run ${task.name}`, 409);
+  return new SgbError(`${label(task)} isn't waiting on you (step: ${where}). Run sgb run ${task.number}`, 409);
 }
 
 /** `sgb approve`: approve the gate, or continue a stuck step as passed. @param {Task} task */
 export function approve(task) {
   const pos = taskPosition(task);
-  if (pos.waiting === 'stuck' && pos.step) {
-    decide(task, 'pass');
-    return { kind: 'stuck', lines: [`${pos.step.title ?? pos.nodeId}: continuing as passed.`] };
+  const where = pos.step?.title ?? pos.nodeId;
+  if (pos.waiting === 'stuck') {
+    decide(task, pos.nodeId, 'pass');
+    return { kind: 'stuck', lines: [`${label(task)}, ${where}: continuing as passed.`] };
   }
-  if (pos.waiting === 'gate' && pos.step) {
-    const step = pos.step;
-    const file = taskFile(task, /** @type {string} */ (step.file));
-    setFrontmatter(file, /** @type {string} */ (step.key), /** @type {string} */ (step.approve));
-    return { kind: 'gate', lines: [`${task.rel}/${step.file}: ${step.key}: ${step.approve}`] };
+  if (pos.waiting === 'gate') {
+    decide(task, pos.nodeId, 'approved');
+    return { kind: 'gate', lines: [`${label(task)}, ${where}: approved.`] };
   }
   throw notWaiting(pos, task);
 }
 
 /**
- * `sgb changes`: send the gate back (or run a stuck step again). The note becomes a task in
- * tasks.md, which the builder works through.
+ * `sgb changes`: send the gate back (or run a stuck step again). The note becomes a checkbox at the
+ * end of the task's section in tasks.md, which the builder works through.
  * @param {Task} task @param {string} note
  */
 export function requestChanges(task, note) {
   if (!note) throw new SgbError('give a note describing the change');
   const pos = taskPosition(task);
-  if (pos.waiting === 'stuck' && pos.step) {
-    appendLine(taskFile(task, 'tasks.md'), `- [ ] ${note}`);
-    decide(task, 'retry');
-    return { kind: 'stuck', lines: [`Added the note to ${task.rel}/tasks.md; ${pos.step.title ?? pos.nodeId} runs again.`] };
+  const where = pos.step?.title ?? pos.nodeId;
+  if (pos.waiting === 'gate' && !pos.canChange) {
+    throw new SgbError(`${where} only takes approval (the workflow has no "changes" arrow from it).`, 409);
   }
-  if (pos.waiting === 'gate' && pos.step) {
-    const step = pos.step;
-    if (!step.changes) throw new SgbError(`${step.title ?? pos.nodeId} only takes approval. To change it, edit ${task.rel}/${step.file}.`, 409);
-    appendLine(taskFile(task, 'tasks.md'), `- [ ] ${note}`);
-    setFrontmatter(taskFile(task, /** @type {string} */ (step.file)), /** @type {string} */ (step.key), step.changes);
-    return { kind: 'gate', lines: [`Changes requested at ${step.title ?? pos.nodeId}; the note is a task in ${task.rel}/tasks.md.`] };
+  if (!pos.waiting) throw notWaiting(pos, task);
+  const file = addTaskNote(task.root, task.user, task.number, note);
+  if (pos.waiting === 'stuck') {
+    decide(task, pos.nodeId, 'retry', note);
+    return { kind: 'stuck', lines: [`Added the note to ${label(task)} in ${file}; ${where} runs again.`] };
   }
-  throw notWaiting(pos, task);
+  decide(task, pos.nodeId, 'changes', note);
+  return { kind: 'gate', lines: [`Changes requested at ${where}; the note is a task under ${label(task)} in ${file}.`] };
 }
 
 /** `sgb qa`: request changes with the note tagged [qa]. @param {Task} task @param {string} issue */
@@ -104,20 +123,18 @@ export function addQaIssue(task, issue) {
 }
 
 /**
- * `sgb new`: create a task folder from the templates, optionally for a named workflow.
- * @param {string} root @param {string} name @param {string} [user] @param {string} [workflow]
+ * `sgb new`: add a task at the top of the user's tasks.md (older tasks move to the archive).
+ * @param {string} root @param {string} user @param {{ title?: string, workflow?: string }} [opts]
  */
-export function newTask(root, name, user, workflow) {
+export function newTask(root, user, opts = {}) {
   if (!isInstalled(root)) throw new SgbError('sgb-orchestrator isn\'t installed here. Run sgb init first.', 409);
-  if (workflow) loadWorkflow(root, workflow); // throws if it doesn't exist
-  const rel = taskDir(root, name, user);
-  const abs = insideTasks(root, rel);
-  if (fs.existsSync(abs)) throw new SgbError(`${rel} already exists`, 409);
-  fs.mkdirSync(abs, { recursive: true });
-  for (const f of ['spec.md', 'tasks.md']) fs.copyFileSync(path.join(PKG, 'templates', f), path.join(abs, f));
-  if (workflow && workflow !== 'default') setFrontmatter(path.join(abs, 'spec.md'), 'workflow', workflow);
-  const how = workflow && workflow !== 'default' ? ` (workflow: ${workflow})` : '';
-  return { rel, lines: [`Created ${rel}/${how}\n  1. Write ${rel}/spec.md\n  2. sgb run ${name}`] };
+  if (opts.workflow) loadWorkflow(root, opts.workflow); // throws if it doesn't exist
+  const r = addTask(root, user, opts);
+  const lines = [
+    `Added Task ${r.number} to ${r.rel}.`,
+    `  1. Write its checkboxes under "## Task ${r.number}" (link a spec in specs/ for bigger work)`,
+    `  2. sgb run ${r.number}`,
+  ];
+  if (r.archived.length) lines.push(`Archived: ${r.archived.sort((a, b) => b - a).map((n) => `Task ${n}`).join(', ')}`);
+  return { number: r.number, rel: r.rel, lines };
 }
-
-export { resolveTask };

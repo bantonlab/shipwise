@@ -8,12 +8,15 @@ says where it comes from.
 sgb-orchestrator/
   sgb                 # CLI wrapper: ./sgb-orchestrator/sgb <command>
   sgb.json            # tool version and source
-  config.json         # shared: bundles, routing, tools, models, limits, test command
+  config.json         # shared: test command, tools, models, limits, task archiving
+  workflows/          # shared: the steps and arrows tasks run through
   setup/              # setup's migration plan, and archived originals of files it changed
   tasks/
     <git-user-name>/  # one folder per person
-      <task>/         # spec.md, tasks.md, reviews/, tests/, summary.md, suggestions.md …
-      archive/        # finished tasks
+      tasks.md        # "## Task N: title" with checkboxes, newest first
+      archive/        # older tasks (past the newest 3), newest first
+      specs/          # longer specs the tasks link to
+      runs/task-N/    # state, logs and feedback while Task N runs; deleted when it's done
   local/              # per-machine settings (gitignored)
 ```
 
@@ -23,12 +26,13 @@ Shared skills live in `.claude/skills/`. The pipeline's rules are in CLAUDE.md.
 
 | Command | What it does |
 |---|---|
-| `sgb new <task>` | Create a task in your folder |
-| `sgb run <task>` | Run or resume it. It stops at each human gate. |
+| `sgb new "<title>"` | Add a task at the top of your tasks.md (or write it there yourself) |
+| `sgb run [N]` | Run or resume Task N (default: the newest). It waits for you only at the gates the task needs. |
 | `sgb status [--all]` | Your tasks (or everyone's) and what each is waiting on |
-| `sgb approve <task> [--run]` | Approve the current gate: spec, architecture, summary, QA or suggestions |
-| `sgb changes <task> "<note>"` | Request changes at the architecture or summary gate |
-| `sgb qa <task> "<issue>"` | Add a QA issue |
+| `sgb approve <N> [--run]` | Approve where Task N waits, for example your review |
+| `sgb changes <N> "<note>"` | Request changes; the note becomes a checkbox under the task |
+| `sgb qa <N> "<issue>"` | Add a QA issue |
+| `sgb archive` | Move tasks past the newest 3 to archive/ (new and run do this too) |
 | `sgb setup` | Rerun the setup agent after the repo changes |
 | `sgb doctor` | Check the install |
 

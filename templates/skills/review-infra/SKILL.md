@@ -1,6 +1,6 @@
 ---
 name: review-infra
-description: Review staged deploy, CI, container and runtime config changes.
+description: Review deploy, CI, container and runtime config changes.
 ---
 
 Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.

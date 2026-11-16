@@ -7,25 +7,34 @@
  *                                                  so moving a box never shows up in a logic diff)
  *
  * A repo without workflows/default.json uses the package's templates/workflows/default.json.
- * A task runs the workflow named in its spec.md frontmatter (`workflow: <name>`), else default.
+ * A task runs the workflow named by a `Workflow: <name>` line in its tasks.md section, else default.
  *
  * Step types and the outcomes their arrows can take:
- *   skill    one `claude -p` run, optionally with a skill       pass | fail (reported blocked)
- *   review   parallel review skills, an adjudicator, fixes       pass | fail (escalation, dispute, round cap)
+ *   skill    one `claude -p` run with the step's skills: names   pass | fail (blocked, or a review
+ *            in .claude/skills/, patterns like review-*, or       that found something to change)
+ *            paths to files or folders of instructions. Builder
+ *            steps resume one session; fresh steps start clean;
+ *            read-only steps review. `changes: true` points the
+ *            step at the change set so far.
  *   command  a shell command, e.g. the tests                     pass | fail (non-zero exit)
  *   gate     waits for a person (sgb approve / changes, or the   approved | changes
- *            gate node in the editor)
+ *            gate node in the editor); the decision is kept with
+ *            the run, never in a markdown file. A gate takes
+ *            "request changes" only if it has a changes arrow.
  *   end      the run is done
  * When a step's outcome has no arrow, the run waits for a person, like a gate.
  * An arrow may set `max`: how many times a run may take it. Every loop needs one.
+ *
+ * Each step's feedback goes to the next step's prompt. The workflow can name decisions
+ * (`decisions: { name: "when it applies" }`): a Skill step with `decides: [name]` makes them, and
+ * a step with `when: name` is skipped (as if it passed, or was approved) unless one was made.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { DIR, PKG, SgbError, TASK_NAME, insideDir } from './paths.js';
+import { DIR, NAME, PKG, SgbError, insideDir } from './paths.js';
 
 export const STEP_TYPES = /** @type {const} */ ({
   skill: { outcomes: ['pass', 'fail'], label: 'Skill' },
-  review: { outcomes: ['pass', 'fail'], label: 'Review' },
   command: { outcomes: ['pass', 'fail'], label: 'Command' },
   gate: { outcomes: ['approved', 'changes'], label: 'Gate' },
   end: { outcomes: [], label: 'End' },
@@ -33,19 +42,22 @@ export const STEP_TYPES = /** @type {const} */ ({
 
 /**
  * @typedef {{
- *   id: string, type: keyof typeof STEP_TYPES, title?: string,
- *   skill?: string, prompt?: string, session?: 'builder' | 'fresh', readOnly?: boolean,
- *   bundles?: 'auto' | string[], rounds?: number,
+ *   id: string, type: keyof typeof STEP_TYPES, title?: string, when?: string,
+ *   skills?: string[], skill?: string, prompt?: string, session?: 'builder' | 'fresh', readOnly?: boolean,
+ *   changes?: boolean, decides?: string[], tools?: string[], model?: string,
  *   run?: string,
- *   file?: string, key?: string, approve?: string, changes?: string, message?: string,
- *   commit?: boolean
+ *   file?: string, message?: string,
+ *   keep?: boolean
  * }} Step
  * @typedef {{ from: string, to: string, on: string, max?: number }} Arrow
- * @typedef {{ name?: string, description?: string, start: string, nodes: Step[], edges: Arrow[] }} Workflow
+ * @typedef {{
+ *   name?: string, description?: string, start: string, nodes: Step[], edges: Arrow[],
+ *   decisions?: Record<string, string>
+ * }} Workflow
  * @typedef {Record<string, { x: number, y: number }>} Layout
  */
 
-export const WORKFLOW_NAME = TASK_NAME;
+export const WORKFLOW_NAME = NAME;
 const BUILTIN = path.join(PKG, 'templates', 'workflows');
 
 /** @param {string} root */
@@ -109,7 +121,7 @@ export function loadWorkflow(root, name) {
  */
 export function saveWorkflow(root, name, workflow, layout = {}) {
   checkName(name);
-  const { errors } = validateWorkflow(workflow, { skills: listSkills(root) });
+  const { errors } = validateWorkflow(workflow, { skills: listSkills(root), root });
   if (errors.length) throw new SgbError(`the workflow has problems:\n- ${errors.join('\n- ')}`, 422);
   const file = insideDir(root, 'workflows', path.join(workflowsDir(root), `${name}.json`));
   const layoutFile = insideDir(root, 'workflows', path.join(workflowsDir(root), `${name}.layout.json`));
@@ -140,18 +152,23 @@ export function listSkills(root) {
   return fs.readdirSync(dir).filter((s) => fs.existsSync(path.join(dir, s, 'SKILL.md'))).sort();
 }
 
-/** Review bundles from config.json. @param {string} root */
-export function listBundles(root) {
-  try {
-    return Object.keys(readJson(path.join(root, DIR, 'config.json')).bundles ?? {});
-  } catch {
-    return [];
-  }
+/** A step's skill entries: `skills`, plus the older single `skill`. @param {Step} n @returns {string[]} */
+export function stepSkills(n) {
+  return [...(Array.isArray(n.skills) ? n.skills : []), ...(n.skill ? [n.skill] : [])].filter((x) => typeof x === 'string' && x.trim());
+}
+
+/** A skills entry that names files rather than skills: a path, or a .md file. @param {string} e */
+export const isSkillPath = (e) => e.includes('/') || e.endsWith('.md');
+
+/** @param {string} pattern a skill name with * wildcards @param {string[]} skills */
+function matchSkills(pattern, skills) {
+  const re = new RegExp(`^${pattern.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+  return skills.filter((s) => re.test(s));
 }
 
 /**
  * Check a workflow. Errors stop it from saving or running; warnings are shown in the editor.
- * @param {Workflow} wf @param {{ skills?: string[] }} [ctx]
+ * @param {Workflow} wf @param {{ skills?: string[], root?: string }} [ctx] root: to check skill paths exist
  */
 export function validateWorkflow(wf, ctx = {}) {
   /** @type {string[]} */
@@ -161,6 +178,9 @@ export function validateWorkflow(wf, ctx = {}) {
   if (!wf || !Array.isArray(wf.nodes) || !Array.isArray(wf.edges)) return { errors: ['a workflow needs "nodes" and "edges" lists'], warnings };
   /** @type {Map<string, Step>} */
   const ids = new Map();
+  const decisions = new Set(Object.keys(wf.decisions ?? {}));
+  for (const d of decisions) if (!/^[a-z][a-z0-9_]*$/.test(d)) errors.push(`decision "${d}": names use lowercase letters, digits and _`);
+  for (const [d, why] of Object.entries(wf.decisions ?? {})) if (typeof why !== 'string' || !why.trim()) errors.push(`decision "${d}": say when it applies`);
   for (const n of wf.nodes) {
     const label = n.title || n.id;
     if (!n.id || !/^[a-z0-9][a-z0-9_-]*$/.test(n.id)) errors.push(`step "${n.id}": ids use lowercase letters, digits, - and _`);
@@ -170,14 +190,24 @@ export function validateWorkflow(wf, ctx = {}) {
       errors.push(`${label}: unknown step type "${n.type}"`);
       continue;
     }
-    if (n.type === 'skill' && !n.skill && !n.prompt?.trim()) errors.push(`${label}: pick a skill or write a prompt`);
-    if (n.type === 'skill' && n.skill && ctx.skills && !ctx.skills.includes(n.skill)) warnings.push(`${label}: skill "${n.skill}" isn't in .claude/skills/`);
+    if (n.type === 'skill') {
+      const skills = stepSkills(n);
+      if (!skills.length && !n.prompt?.trim()) errors.push(`${label}: pick a skill or write a prompt`);
+      for (const e of skills) {
+        if (isSkillPath(e)) {
+          if (path.isAbsolute(e) || e.split(/[\\/]/).includes('..')) errors.push(`${label}: "${e}" must be a path inside the repo`);
+          else if (ctx.root && !fs.existsSync(path.join(ctx.root, e))) warnings.push(`${label}: "${e}" doesn't exist`);
+        } else if (ctx.skills && !(e.includes('*') ? matchSkills(e, ctx.skills).length : ctx.skills.includes(e))) {
+          warnings.push(`${label}: skill "${e}" isn't in .claude/skills/`);
+        }
+      }
+      for (const d of n.decides ?? []) if (!decisions.has(d)) errors.push(`${label}: decides "${d}", which isn't one of the workflow's decisions`);
+    } else if (n.decides?.length) errors.push(`${label}: only Skill steps can make decisions`);
+    if (n.when && !decisions.has(n.when)) errors.push(`${label}: runs when "${n.when}", which isn't one of the workflow's decisions`);
+    if (n.when && n.type === 'end') errors.push(`${label}: an End step can't depend on a decision`);
     if (n.type === 'command' && !n.run?.trim()) errors.push(`${label}: give the command to run`);
-    if (n.type === 'review' && n.rounds !== undefined && !(Number.isInteger(n.rounds) && n.rounds >= 1 && n.rounds <= 10)) errors.push(`${label}: review rounds must be 1 to 10`);
-    if (n.type === 'review' && Array.isArray(n.bundles) && !n.bundles.length) errors.push(`${label}: choose at least one review bundle, or "auto"`);
-    if (n.type === 'gate') {
-      if (!n.file?.trim() || !n.key?.trim() || !n.approve?.trim()) errors.push(`${label}: a gate needs a file, a frontmatter key and the approved value`);
-      if (n.file && (path.isAbsolute(n.file) || n.file.split(/[\\/]/).includes('..'))) errors.push(`${label}: the gate file must be inside the task folder`);
+    if (n.type === 'gate' && n.file && (path.isAbsolute(n.file) || n.file.split(/[\\/]/).includes('..'))) {
+      errors.push(`${label}: the file a gate shows must be inside the task's run folder`);
     }
   }
   if (!wf.start || !ids.has(wf.start)) errors.push('choose a start step');
@@ -206,6 +236,9 @@ export function validateWorkflow(wf, ctx = {}) {
     for (const e of out.get(/** @type {string} */ (stack.pop())) ?? []) if (!reach.has(e.to)) reach.add(e.to), stack.push(e.to);
   }
   for (const n of wf.nodes) if (!reach.has(n.id)) warnings.push(`${n.title || n.id} can't be reached from the start`);
+  for (const d of decisions) {
+    if (!wf.nodes.some((n) => n.decides?.includes(d))) warnings.push(`no step decides "${d}", so the steps that depend on it never run`);
+  }
   if (!wf.nodes.some((n) => n.type === 'end' && reach.has(n.id))) warnings.push('no End step is reachable');
   for (const n of wf.nodes) {
     if (n.type === 'end') continue;
@@ -261,16 +294,4 @@ function loops(wf) {
   };
   for (const n of wf.nodes) if (!index.has(n.id)) visit(n.id);
   return out;
-}
-
-/** The workflow a task runs: `workflow:` in its spec.md frontmatter, else default. @param {string} dir */
-export function taskWorkflowName(dir) {
-  try {
-    const m = fs.readFileSync(path.join(dir, 'spec.md'), 'utf8').match(/^---\n([\s\S]*?)\n---/);
-    const line = m?.[1].split('\n').find((l) => l.startsWith('workflow:'));
-    const name = line?.slice('workflow:'.length).trim();
-    return name && WORKFLOW_NAME.test(name) ? name : 'default';
-  } catch {
-    return 'default';
-  }
 }

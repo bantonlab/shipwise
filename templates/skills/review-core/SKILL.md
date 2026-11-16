@@ -1,6 +1,6 @@
 ---
 name: review-core
-description: Review any staged change for spec conformance, coherence, design, reuse, error handling, security and production readiness. Runs on every review.
+description: Review a task's changes for spec conformance, coherence, design, reuse, error handling, security and production readiness. Runs on every review.
 ---
 
 Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.

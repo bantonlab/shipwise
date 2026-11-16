@@ -1,40 +1,87 @@
 {
   "name": "default",
-  "description": "Spec, plan, build, review, tests, QA, then the suggestion loop. Edit it in the dashboard (Workflow Setup).",
-  "start": "spec",
+  "description": "Triage decides what the task needs; then plan, your input, build, fresh review with fixes, tests, architecture review and your review, each only when needed; then a Result line under the task.",
+  "start": "triage",
+  "decisions": {
+    "plan": "The task isn't already a short, clear list of changes: it needs breaking into steps, or exploring the code before building.",
+    "spec_review": "A person must settle something before building: the task is ambiguous, contradicts the code or a spec, or a reasonable reading could build the wrong thing. Size alone isn't a reason.",
+    "architecture_review": "The change adds a module or service, changes the data model, public interfaces or the boundaries between parts, or spans several areas.",
+    "human_review": "A person should check the work before it counts as done: risky areas (auth, payments, permissions, data migrations or deletes), a judgment call made without them, or a problem the reviews couldn't settle."
+  },
   "nodes": [
     {
-      "id": "spec",
-      "type": "gate",
-      "title": "Spec approval",
-      "file": "spec.md",
-      "key": "status",
-      "approve": "approved",
-      "message": "Review {spec} and approve it. To change it, edit the file."
+      "id": "triage",
+      "type": "skill",
+      "title": "Triage",
+      "skills": [
+        "triage"
+      ],
+      "session": "fresh",
+      "readOnly": true,
+      "decides": [
+        "plan",
+        "spec_review",
+        "architecture_review",
+        "human_review"
+      ],
+      "prompt": "Decide what this task needs. In feedback, give the builder the approach in two or three lines and anything easy to get wrong."
     },
     {
       "id": "plan",
       "type": "skill",
       "title": "Plan",
-      "skill": "plan",
+      "when": "plan",
+      "skills": [
+        "plan"
+      ],
       "session": "builder",
-      "prompt": "Spec: {spec}. Tasks: {tasks}. Explore the repository as needed. If tasks.md has no tasks yet, write phased checkbox tasks into it. Don't write code yet."
+      "prompt": "Plan the task: write or refine its checkbox items under its heading in {tasks} (### Phase headings if it needs phases). Change no other task. Don't write code yet."
+    },
+    {
+      "id": "spec_review",
+      "type": "gate",
+      "title": "Your input",
+      "when": "spec_review",
+      "message": "Something in {task} needs your decision before building: {feedback} Edit the task and approve, or request changes with your answer."
     },
     {
       "id": "build",
       "type": "skill",
       "title": "Build",
+      "skills": [
+        "build"
+      ],
       "session": "builder",
-      "prompt": "Implement every unchecked task in {tasks}, phase by phase, following CLAUDE.md and {task}/architecture.md if it exists. Tick each task as you finish it. Run lint, typecheck and relevant quick tests as you go. Don't commit.",
-      "skill": "build"
+      "prompt": "Implement every unchecked item in {task}, following CLAUDE.md. Tick each item in that task's section as you finish it. Run lint, typecheck and relevant quick tests as you go. Don't commit."
     },
     {
       "id": "review",
-      "type": "review",
+      "type": "skill",
       "title": "Review",
-      "bundles": "auto",
-      "rounds": 3,
-      "commit": true
+      "skills": [
+        "review-core",
+        "review-frontend",
+        "review-backend",
+        "review-data",
+        "review-infra"
+      ],
+      "session": "fresh",
+      "readOnly": true,
+      "changes": true,
+      "decides": [
+        "human_review"
+      ],
+      "prompt": "Review the changes for this task. Use review-core, plus each other review skill whose area the changes touch. Report only real problems."
+    },
+    {
+      "id": "fix",
+      "type": "skill",
+      "title": "Fix",
+      "skills": [
+        "build"
+      ],
+      "session": "builder",
+      "prompt": "Fix each problem in the feedback. If you think one is wrong, leave it and say why in your feedback. Don't commit."
     },
     {
       "id": "tests",
@@ -43,48 +90,44 @@
       "run": "{test_command}"
     },
     {
-      "id": "fix",
+      "id": "fix_tests",
       "type": "skill",
       "title": "Fix tests",
+      "skills": [
+        "build"
+      ],
       "session": "builder",
-      "prompt": "The test suite is failing. Output: {last_log} (read the end first). Fix the implementation. Don't modify, skip or delete tests. If a test contradicts {spec}, leave it unchanged and report blocked with the reason. Don't commit.",
-      "skill": "build"
+      "prompt": "The tests fail; the feedback has the output. Fix the implementation. Don't modify, skip or delete tests. If a test contradicts the task or its specs, leave it and report blocked with the reason. Don't commit."
     },
     {
-      "id": "qa",
-      "type": "gate",
-      "title": "QA",
-      "file": "tasks.md",
-      "key": "qa",
-      "approve": "signed-off",
-      "changes": "changes_requested",
-      "message": "Test the feature. Approve to sign off, or request changes describing what's wrong; each becomes a task."
-    },
-    {
-      "id": "retro",
+      "id": "architecture",
       "type": "skill",
-      "title": "Retro",
-      "skill": "retro",
+      "title": "Architecture review",
+      "when": "architecture_review",
+      "skills": [
+        "review-architecture"
+      ],
       "session": "fresh",
-      "prompt": "Consolidate what this work taught into suggestions for CLAUDE.md and .claude/skills/. Sources: suggestions already in {task}/suggestions.md (it may not exist), tasks a person added in {tasks}, and disputes in {task}/reviews/. Apply the Suggestions rules in CLAUDE.md strictly. Rewrite {task}/suggestions.md as: frontmatter \"status: pending\", a \"# Suggestions\" heading, then one line per suggestion: - [ ] Suggestion of addition to <target> - \"<text>\", followed by an indented line \"  - Why: <what prompted it>\". Don't edit CLAUDE.md or any skill."
+      "readOnly": true,
+      "changes": true,
+      "decides": [
+        "human_review"
+      ],
+      "prompt": "Review the changes for this task as a whole: boundaries, dependency direction, consistency with existing patterns, and fit with the task's later phases."
     },
     {
-      "id": "learn",
+      "id": "human_review",
       "type": "gate",
-      "title": "Adopt suggestions",
-      "file": "suggestions.md",
-      "key": "status",
-      "approve": "approved",
-      "changes": "skipped",
-      "message": "Tick the suggestions to adopt in {task}/suggestions.md (edit the wording freely), then approve. Request changes to adopt none."
+      "title": "Your review",
+      "when": "human_review",
+      "message": "Review the changes for {task} ({changes}). Why you're needed: {feedback} Approve, or request changes; each note becomes a checkbox under the task."
     },
     {
-      "id": "apply",
+      "id": "result",
       "type": "skill",
-      "title": "Apply learnings",
-      "session": "fresh",
-      "commit": true,
-      "prompt": "Apply each ticked ([x]) suggestion in {task}/suggestions.md to its target file (CLAUDE.md or .claude/skills/<name>/SKILL.md), using the wording as the person left it. Keep it brief: one line, under the right heading, sharpening an existing line rather than duplicating it. Ignore unticked lines. Change nothing else."
+      "title": "Result",
+      "session": "builder",
+      "prompt": "Right under the \"## Task\" heading of {task} in {tasks}, add a line starting \"Result: \" that says what was done and why, in one to three sentences. Replace an existing Result line. Change nothing else."
     },
     {
       "id": "done",
@@ -94,14 +137,24 @@
   ],
   "edges": [
     {
-      "from": "spec",
+      "from": "triage",
       "to": "plan",
-      "on": "approved"
+      "on": "pass"
     },
     {
       "from": "plan",
-      "to": "build",
+      "to": "spec_review",
       "on": "pass"
+    },
+    {
+      "from": "spec_review",
+      "to": "build",
+      "on": "approved"
+    },
+    {
+      "from": "spec_review",
+      "to": "build",
+      "on": "changes"
     },
     {
       "from": "build",
@@ -114,48 +167,55 @@
       "on": "pass"
     },
     {
-      "from": "tests",
-      "to": "qa",
+      "from": "review",
+      "to": "fix",
+      "on": "fail",
+      "max": 3
+    },
+    {
+      "from": "fix",
+      "to": "review",
       "on": "pass"
     },
     {
       "from": "tests",
-      "to": "fix",
+      "to": "architecture",
+      "on": "pass"
+    },
+    {
+      "from": "tests",
+      "to": "fix_tests",
       "on": "fail",
       "max": 5
     },
     {
-      "from": "fix",
+      "from": "fix_tests",
       "to": "tests",
       "on": "pass"
     },
     {
-      "from": "qa",
-      "to": "retro",
+      "from": "architecture",
+      "to": "human_review",
+      "on": "pass"
+    },
+    {
+      "from": "architecture",
+      "to": "fix",
+      "on": "fail",
+      "max": 2
+    },
+    {
+      "from": "human_review",
+      "to": "result",
       "on": "approved"
     },
     {
-      "from": "qa",
+      "from": "human_review",
       "to": "build",
       "on": "changes"
     },
     {
-      "from": "retro",
-      "to": "learn",
-      "on": "pass"
-    },
-    {
-      "from": "learn",
-      "to": "apply",
-      "on": "approved"
-    },
-    {
-      "from": "learn",
-      "to": "done",
-      "on": "changes"
-    },
-    {
-      "from": "apply",
+      "from": "result",
       "to": "done",
       "on": "pass"
     }

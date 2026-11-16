@@ -2,8 +2,8 @@
 
 The user ran `sgb import <name or URL>` to bring another system's skills, commands, tools
 and workflow into this repo, for example gstack, pstack or a team's internal skill pack.
-After import the material belongs to the repo. The user customises it, and the suggestion
-loop refines it like any other skill.
+After import the material belongs to the repo. The user customises it like any other
+skill.
 
 Your first message gives you the package directory, the installing user and the source
 argument.
@@ -47,32 +47,38 @@ argument.
    - **Commands and agents:** to `.claude/commands/` and `.claude/agents/`, namespaced the
      same way.
    - **Where it plugs into the pipeline:**
-     - Review-style skills can become bundles right away. Add a `bundles` entry in
-       `config.json` with `"skill": "<pack>-<skill>"` and the paths or `always` it applies to.
-     - Planning or role skills become `skill` steps in the pack's workflow (below), and can
+     - Review-style skills join a workflow by being added to a review step's `skills`:
+       by name (`<pack>-<skill>`), or with a pattern such as `<pack>-review-*`. Propose
+       which review steps should list them, including the default workflow's Review step
+       if the user wants that.
+     - Planning or role skills become Skill steps in the pack's workflow (below), and can
        be added to any other workflow in the dashboard editor.
    - **The pack's workflow:** write it as a runnable sgb workflow,
      `sgb-orchestrator/workflows/<pack>.json`, using the format in
      `templates/workflows/default.json` and `reference/architecture.md` ("Workflows").
      Map each stage of the pack's process to a step: a `skill` step for each role or
-     command skill (with the imported `<pack>-<skill>` name), a `review` step for review
-     skills (with a bundle per review skill), a `command` step for tools and tests, and a
-     `gate` wherever the pack expects a person to decide. Give every loop a `max`. Keep
+     command skill (with the imported `<pack>-<skill>` name), a read-only `skill` step with
+     `changes: true` for review skills (failing to a builder fix step), a `command` step for
+     tools and tests, and a `gate` wherever the pack expects a person to decide. Where the
+     pack decides at runtime whether a stage applies, declare a decision and use `decides`
+     and `when`. Give every loop a `max`. Keep
      the default workflow untouched; people pick the pack's workflow per task
-     (`sgb new <task> --workflow <pack>`) or merge parts of it in the dashboard editor.
+     (a `Workflow: <pack>` line under a task, or `sgb new "<title>" --workflow <pack>`) or merge parts of it in the dashboard editor.
      Also write `<pack>.layout.json` with a top-to-bottom position for each step (x 0 for
      the main path, x 300 for side branches, 120 apart vertically). Check it with
      `sgb workflows`; it must have no errors. Add a short note on anything the pack does
      that a step can't express to `sgb-orchestrator/packs/<pack>/workflow-notes.md`.
    - **CLI tools:** the build commands, the runtime needed (Node, Bun, Go and so on), and
      the output location, which is `sgb-orchestrator/local/packs/<pack>/bin/` (gitignored).
-     Also the `config.json` tool allowlist entries any pipeline stage needs to call them.
+     Also the tool entries steps need to call them: in a step's `tools`, or in the
+     `config.json` allowlists if every step needs them.
    - **Conflicts** with existing skills, commands or CLAUDE.md rules, each with a
      recommended resolution.
 5. **Ask the user once** to approve the plan, choose shared or personal, approve the
    commands to run, and resolve the conflicts.
 6. **Apply.** Copy and namespace the files. Rewrite internal references between the
-   pack's own files to their new names. Build the tools if approved. Update `config.json`.
+   pack's own files to their new names. Build the tools if approved. Update the workflows
+   and `config.json` as the plan says.
    Write `sgb-orchestrator/packs/<pack>/pack.json` (format below).
 7. **Verify.** Every source skill and command is accounted for in `pack.json`, the tools
    run (`--help` or `--version`), and `node <package>/engine/sgb.js doctor` passes. Then
@@ -91,7 +97,7 @@ argument.
   "files": [{ "from": "skills/review/SKILL.md", "to": ".claude/skills/gstack-review/SKILL.md" }],
   "tools": [{ "name": "browse", "runtime": "bun", "build": ["bun install", "bun run build"],
               "bin": "sgb-orchestrator/local/packs/gstack/bin/browse" }],
-  "bundles": ["gstack-review"],
+  "review_skills": ["gstack-review"],
   "workflow": "sgb-orchestrator/workflows/gstack.json"
 }
 ```

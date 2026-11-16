@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { startServer } from '../dashboard/server.js';
-import { USER, makeRepo, sgb, signIn, snapshot, taskPath } from './helpers.js';
+import { USER, makeRepo, sgb, signIn, snapshot, taskPath, tasksMd } from './helpers.js';
 
 /** @type {(() => Promise<void>)[]} */
 const cleanup = [];
@@ -37,7 +37,7 @@ const SMALL = {
   start: 'go',
   nodes: [
     { id: 'go', type: 'skill', prompt: 'do it' },
-    { id: 'ok', type: 'gate', file: 'spec.md', key: 'status', approve: 'approved' },
+    { id: 'ok', type: 'gate', message: 'Check it' },
     { id: 'end', type: 'end' },
   ],
   edges: [{ from: 'go', to: 'ok', on: 'pass' }, { from: 'ok', to: 'end', on: 'approved' }],
@@ -118,16 +118,18 @@ test('workflows API: list, load, check, save with layout, refuse invalid, delete
 test('path allowlist: traversal in workflow and run URLs is refused; no generic write endpoint', async () => {
   const { c, root } = await boot();
   sgb(root, ['new', 'demo']);
+  fs.writeFileSync(path.join(root, 'sgb-orchestrator/tasks', USER, 'README.md'), 'mine');
   for (const p of ['/api/workflows/..%2F..%2Fconfig', '/api/workflows/..%2Fconfig', '/api/workflows/Config']) {
     const r = await c.post(p, { workflow: SMALL });
     assert.ok([400, 403, 404].includes(r.status), `${p} → ${r.status}`);
   }
   assert.deepEqual(fs.readdirSync(path.join(root, 'sgb-orchestrator')).sort(), ['config.json', 'tasks']);
-  for (const p of [`/api/runs/..%2F..%2Fetc/passwd/approve`, `/api/runs/${USER}/..%2F..%2Fconfig/approve`, `/api/runs/${USER}/archive/approve`, `/api/runs/${USER}/missing/approve`]) {
+  for (const p of [`/api/runs/..%2F..%2Fetc/passwd/approve`, `/api/runs/${USER}/..%2F..%2Fconfig/approve`, `/api/runs/${USER}/archive/approve`, `/api/runs/${USER}/task-9/approve`, `/api/runs/${USER}/task-1%2F..%2F..%2FREADME.md/approve`, `/api/runs/${USER}/1/approve`]) {
     const r = await c.post(p, {});
     assert.ok([400, 403, 404].includes(r.status), `${p} → ${r.status}`);
   }
-  for (const p of ['/api/write', `/api/runs/${USER}/demo/file`, '/api/files']) {
+  assert.equal(fs.readFileSync(path.join(root, 'sgb-orchestrator/tasks', USER, 'README.md'), 'utf8'), 'mine');
+  for (const p of ['/api/write', `/api/runs/${USER}/task-1/file`, '/api/files']) {
     assert.equal((await c.post(p, { path: 'x', content: 'y' })).status, 404, p);
   }
   // a symlinked workflows folder pointing elsewhere can't be written through
@@ -150,82 +152,101 @@ async function sameAsCli(setup, cli, action, body) {
   const r = sgb(a, cli);
   assert.equal(r.status, 0, r.stderr);
   const { c } = await boot(b);
-  const res = await c.post(`/api/runs/${USER}/t/${action}`, body);
+  const res = await c.post(`/api/runs/${USER}/task-1/${action}`, body);
   assert.equal(res.status, 200, JSON.stringify(res.data));
-  const strip = (/** @type {Record<string, string>} */ s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, k.endsWith('decision.json') ? JSON.parse(v).outcome : v]));
-  assert.deepEqual(strip(snapshot(path.join(b, 'sgb-orchestrator'))), strip(snapshot(path.join(a, 'sgb-orchestrator'))));
+  assert.deepEqual(snapshot(path.join(b, 'sgb-orchestrator')), snapshot(path.join(a, 'sgb-orchestrator')));
+  const decision = (/** @type {string} */ r) => {
+    const f = path.join(taskPath(r, 1), 'raw', 'decision.json');
+    return fs.existsSync(f) ? (({ node, outcome, note }) => ({ node, outcome, note }))(JSON.parse(fs.readFileSync(f, 'utf8'))) : null;
+  };
+  assert.deepEqual(decision(b), decision(a));
+  assert.ok(decision(a), 'a decision was recorded');
   assert.deepEqual(res.data.lines, r.stdout.trim().split('\n').filter((l) => !l.startsWith('Continue with:')));
 }
 
 /** @param {object} state @param {Record<string, string>} [files] */
 const at = (state, files = {}) => (/** @type {string} */ root) => {
-  sgb(root, ['new', 't']);
-  const dir = taskPath(root, 't');
+  sgb(root, ['new', 'Widgets']);
+  const dir = taskPath(root, 1);
+  fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'state.json'), `${JSON.stringify({ workflow: 'default', ...state })}\n`);
   for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), text);
 };
 
 test('run decisions write exactly what the CLI writes', async (t) => {
-  await t.test('approve the spec before the first run', () => sameAsCli((r) => { sgb(r, ['new', 't']); }, ['approve', 't'], 'approve'));
-  await t.test('approve QA', () => sameAsCli(at({ node: 'qa', waiting_on: 'QA', waiting_kind: 'gate' }), ['approve', 't'], 'approve'));
-  await t.test('changes at QA', () => sameAsCli(at({ node: 'qa', waiting_on: 'QA', waiting_kind: 'gate' }), ['changes', 't', 'Save stays enabled'], 'changes', { note: 'Save stays enabled' }));
-  await t.test('qa issue', () => sameAsCli(at({ node: 'qa', waiting_on: 'QA', waiting_kind: 'gate' }), ['qa', 't', 'Broken'], 'changes', { note: '[qa] Broken' }));
-  await t.test('learn gate', () => sameAsCli(at({ node: 'learn', waiting_on: 'learn', waiting_kind: 'gate' }, { 'suggestions.md': '---\nstatus: pending\n---\n- [x] a\n' }), ['approve', 't'], 'approve'));
-  await t.test('continue a stuck step', () => sameAsCli(at({ node: 'build', waiting_on: 'blocked', waiting_kind: 'stuck', waiting_outcome: 'fail' }), ['approve', 't'], 'approve'));
-  await t.test('run a stuck step again', () => sameAsCli(at({ node: 'build', waiting_on: 'blocked', waiting_kind: 'stuck', waiting_outcome: 'fail' }), ['changes', 't', 'use the v2 API'], 'changes', { note: 'use the v2 API' }));
+  const review = { node: 'human_review', waiting_on: 'review', waiting_kind: 'gate' };
+  await t.test('approve your review', () => sameAsCli(at(review), ['approve', '1'], 'approve'));
+  await t.test('changes at your review', () => sameAsCli(at(review), ['changes', '1', 'Save stays enabled'], 'changes', { note: 'Save stays enabled' }));
+  await t.test('qa issue', () => sameAsCli(at(review), ['qa', 'task-1', 'Broken'], 'changes', { note: '[qa] Broken' }));
+  await t.test('approve the spec gate', () => sameAsCli(at({ node: 'spec_review', waiting_on: 'input', waiting_kind: 'gate' }), ['approve', '1'], 'approve'));
+  await t.test('continue a stuck step', () => sameAsCli(at({ node: 'build', waiting_on: 'blocked', waiting_kind: 'stuck', waiting_outcome: 'fail' }), ['approve', '1'], 'approve'));
+  await t.test('run a stuck step again', () => sameAsCli(at({ node: 'build', waiting_on: 'blocked', waiting_kind: 'stuck', waiting_outcome: 'fail' }), ['changes', '1', 'use the v2 API'], 'changes', { note: 'use the v2 API' }));
 });
 
 test('run decisions: errors carry the CLI message; notes stay one list item', async () => {
   const root = makeRepo();
   at({ node: 'build', waiting_on: null })(root);
   const { c } = await boot(root);
-  const r = await c.post(`/api/runs/${USER}/t/approve`);
+  const r = await c.post(`/api/runs/${USER}/task-1/approve`);
   assert.equal(r.status, 409);
-  assert.equal(`sgb: ${r.data.error}\n`, sgb(root, ['approve', 't']).stderr);
+  assert.equal(`sgb: ${r.data.error}\n`, sgb(root, ['approve', '1']).stderr);
 
   const root2 = makeRepo();
-  at({ node: 'qa', waiting_on: 'QA', waiting_kind: 'gate' })(root2);
+  at({ node: 'human_review', waiting_on: 'review', waiting_kind: 'gate' })(root2);
   const { c: c2 } = await boot(root2);
-  await c2.post(`/api/runs/${USER}/t/changes`, { note: 'Line one\n- [ ] injected\n---\nqa: signed-off' });
-  const tasks = fs.readFileSync(path.join(taskPath(root2, 't'), 'tasks.md'), 'utf8');
-  assert.match(tasks, /- \[ \] Line one - \[ \] injected --- qa: signed-off\n$/);
-  assert.match(tasks, /^qa: changes_requested$/m);
+  await c2.post(`/api/runs/${USER}/task-1/changes`, { note: 'Line one\n## Task 99: injected\n- [ ] x' });
+  const tasks = fs.readFileSync(tasksMd(root2), 'utf8');
+  assert.match(tasks, /- \[ \] Line one ## Task 99: injected - \[ \] x\n$/);
+  assert.doesNotMatch(tasks, /^## Task 99/m);
 });
 
-test('runs API: list with workflow and step, filter by workflow, detail with trail', async () => {
+test('runs API: list with title, workflow and step, filter by workflow, detail with the task', async () => {
   const { c, root } = await boot();
-  sgb(root, ['new', 'one']);
+  sgb(root, ['new', 'One']);
   await c.post('/api/workflows/quick', { workflow: SMALL });
-  sgb(root, ['new', 'two', '--workflow', 'quick']);
+  sgb(root, ['new', 'Two', '--workflow', 'quick']);
   let r = await c.get('/api/runs');
-  assert.deepEqual(r.data.runs.map((/** @type {any} */ x) => [x.task, x.workflow]), [['one', 'default'], ['two', 'quick']]);
+  assert.deepEqual(r.data.runs.map((/** @type {any} */ x) => [x.task, x.title, x.workflow, x.node]), [['task-2', 'Two', 'quick', null], ['task-1', 'One', 'default', null]]);
   r = await c.get('/api/runs?workflow=quick');
-  assert.deepEqual(r.data.runs.map((/** @type {any} */ x) => x.task), ['two']);
-  r = await c.get(`/api/runs/${USER}/one`);
-  assert.equal(r.data.node, 'spec');
-  assert.equal(r.data.waiting, 'gate');
-  assert.match(r.data.gate.text, /status: draft/);
-  assert.equal(r.data.canChange, false);
+  assert.deepEqual(r.data.runs.map((/** @type {any} */ x) => x.task), ['task-2']);
+  r = await c.get(`/api/runs/${USER}/task-1`);
+  assert.equal(r.data.node, 'triage');
+  assert.equal(r.data.waiting, null);
+  assert.equal(r.data.title, 'One');
+  assert.match(r.data.section, /^## Task 1: One\n/);
+  assert.equal(r.data.tasksFile, `sgb-orchestrator/tasks/${USER}/tasks.md`);
+
+  // a quick-workflow run waiting at its gate, which has no changes arrow
+  fs.mkdirSync(taskPath(root, 2), { recursive: true });
+  fs.writeFileSync(path.join(taskPath(root, 2), 'state.json'), JSON.stringify({ workflow: 'quick', node: 'ok', waiting_on: 'Check it', waiting_kind: 'gate' }));
+  r = await c.get(`/api/runs/${USER}/task-2`);
+  assert.deepEqual([r.data.waiting, r.data.canChange, r.data.reason], ['gate', false, 'Check it']);
+  assert.equal((await c.get(`/api/runs/${USER}/task-3`)).status, 404);
 });
 
 test('live updates: task and workflow file changes reach the event stream', async () => {
   for (const watch of /** @type {const} */ (['auto', 'poll'])) {
     const { d, c, root } = await boot(makeRepo(), { watch });
-    sgb(root, ['new', 'live']);
+    sgb(root, ['new', 'Live']);
+    fs.mkdirSync(taskPath(root, 1), { recursive: true });
+    fs.writeFileSync(path.join(taskPath(root, 1), 'state.json'), JSON.stringify({ workflow: 'default', node: 'human_review', waiting_kind: 'gate' }));
     const res = await fetch(`${d.origin}/api/events`, { headers: { cookie: c.cookie } });
     const reader = /** @type {ReadableStreamDefaultReader<Uint8Array>} */ (res.body?.getReader());
     const dec = new TextDecoder();
     let buf = '';
     while (!buf.includes('event: hello')) buf += dec.decode((await reader.read()).value);
     if (watch === 'poll') await new Promise((r) => setTimeout(r, 1200)); // first snapshot
-    sgb(root, ['approve', 'live']);
+    sgb(root, ['approve', '1']);
+    fs.appendFileSync(tasksMd(root), '- [ ] typed by hand\n');
     fs.mkdirSync(path.join(root, 'sgb-orchestrator/workflows'), { recursive: true });
     fs.writeFileSync(path.join(root, 'sgb-orchestrator/workflows/hand.json'), JSON.stringify(SMALL));
     const end = Date.now() + 6000;
-    while (Date.now() < end && !(/tasks\/test-user\/live/.test(buf) && /"workflows/.test(buf))) {
+    const seen = () => /tasks\/test-user\/runs\/task-1/.test(buf) && /tasks\/test-user\/tasks\.md/.test(buf) && /"workflows/.test(buf);
+    while (Date.now() < end && !seen()) {
       buf += dec.decode((await reader.read()).value);
     }
-    assert.match(buf, /event: change\ndata: .*tasks\/test-user\/live/, `${watch}: task change`);
+    assert.match(buf, /event: change\ndata: .*tasks\/test-user\/runs\/task-1/, `${watch}: run change`);
+    assert.match(buf, /event: change\ndata: .*tasks\/test-user\/tasks\.md/, `${watch}: tasks.md change`);
     assert.match(buf, /event: change\ndata: .*"workflows/, `${watch}: workflow change`);
     await reader.cancel();
   }

@@ -21,11 +21,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { approve, gateDecision, requestChanges, taskPosition } from '../engine/gates.js';
-import { DIR, PKG, SgbError, listTaskDirs, resolveTask, taskRelFor } from '../engine/paths.js';
+import { approve, requestChanges, taskPosition } from '../engine/gates.js';
+import { DIR, PKG, SgbError, listTaskDirs, listUsers, resolveTask, taskRelFor } from '../engine/paths.js';
 import { readLock } from '../engine/runlock.js';
 import { lastActivity, listTasks, readTrail, taskCost } from '../engine/state.js';
-import { STEP_TYPES, deleteWorkflow, listBundles, listSkills, listWorkflows, loadWorkflow, saveWorkflow, validateWorkflow } from '../engine/workflow.js';
+import { findTask, sectionResult } from '../engine/tasks.js';
+import { STEP_TYPES, deleteWorkflow, listSkills, listWorkflows, loadWorkflow, saveWorkflow, validateWorkflow } from '../engine/workflow.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PORT = 4317;
@@ -87,8 +88,8 @@ export async function startServer(opts) {
   // ── runs ──────────────────────────────────────────────────────────────────
   /** @param {string} u @param {string} t */
   const taskFor = (u, t) => {
-    const task = resolveTask(root, taskRelFor(u, t), t);
-    if (!fs.existsSync(path.join(task.abs, 'spec.md'))) throw new SgbError(`no task ${u}/${t}`, 404);
+    const task = resolveTask(root, taskRelFor(u, t));
+    if (!fs.existsSync(task.abs) && !findTask(root, u, task.number)) throw new SgbError(`no task ${u}/${t}`, 404);
     return task;
   };
 
@@ -97,21 +98,36 @@ export async function startServer(opts) {
     const pos = taskPosition(task);
     const trail = readTrail(task.abs);
     const step = pos.step;
-    const gateFile = step?.type === 'gate' && step.file ? path.join(task.abs, step.file) : null;
+    const found = findTask(root, u, task.number);
+    // a gate can show one file from the run folder (e.g. suggestions.md), checked like any task path
+    let gate = null;
+    if (pos.waiting === 'gate' && step?.file) {
+      const f = path.join(task.abs, step.file);
+      gate = { file: step.file, text: path.relative(task.abs, f).startsWith('..') || !fs.existsSync(f) ? null : fs.readFileSync(f, 'utf8') };
+    }
     return {
       user: u,
       task: task.name,
+      number: task.number,
+      title: found?.title ?? '',
+      tasksFile: found?.rel ?? null,
+      section: found?.text ?? null,
       rel: task.rel,
       workflow: pos.workflowName,
       node: pos.nodeId,
-      done: step?.type === 'end',
+      // finished runs remove their folder; the task's Result line remains
+      done: step?.type === 'end' || (!pos.state && !!sectionResult(found?.text ?? '')),
+      result: sectionResult(found?.text ?? ''),
+      flags: pos.state?.flags ?? {},
+      feedback: pos.state?.feedback ?? null,
       waiting: pos.waiting,
-      reason: pos.reason ?? (pos.waiting === 'gate' ? step?.message ?? `Review ${step?.file} and approve it.` : null),
-      canChange: pos.waiting === 'stuck' || (pos.waiting === 'gate' && !!step?.changes),
-      gate: gateFile ? { file: step?.file, text: fs.existsSync(gateFile) ? fs.readFileSync(gateFile, 'utf8') : null, decided: gateDecision(task, /** @type {any} */ (step)) } : null,
+      reason: pos.reason ?? (pos.waiting === 'gate' ? step?.message ?? 'Check the work so far and approve it, or request changes.' : null),
+      canChange: pos.canChange,
+      gate,
       running: readLock(task.abs),
       visited: trail.visited,
       taken: trail.taken,
+      skipped: trail.skipped,
       log: trail.log,
       cost: taskCost(task.abs),
       lastActivity: lastActivity(task.abs),
@@ -122,7 +138,7 @@ export async function startServer(opts) {
   const note = (v, what) => {
     if (typeof v !== 'string' || !v.trim()) throw new SgbError(`give ${what}`, 400);
     if (v.length > MAX_NOTE) throw new SgbError(`${what} is too long (max ${MAX_NOTE} characters)`, 400);
-    // one markdown list item: a newline would end it and could inject a task or frontmatter line
+    // one markdown list item: a newline would end it and could inject a task heading
     return v.replace(/\s*\n\s*/g, ' ').trim();
   };
 
@@ -135,7 +151,6 @@ export async function startServer(opts) {
       return {
         stepTypes: Object.fromEntries(Object.entries(STEP_TYPES).map(([k, v]) => [k, { label: v.label, outcomes: v.outcomes }])),
         skills: listSkills(root),
-        bundles: listBundles(root),
       };
     }
 
@@ -148,16 +163,16 @@ export async function startServer(opts) {
           }),
         };
       }
-      if (method === 'POST' && b === 'check' && !c) return validateWorkflow(body?.workflow, { skills: listSkills(root) });
+      if (method === 'POST' && b === 'check' && !c) return validateWorkflow(body?.workflow, { skills: listSkills(root), root });
       if (!b) throw new SgbError('not found', 404);
       if (method === 'GET' && !c) {
         const w = loadWorkflow(root, b);
-        return { ...w, check: validateWorkflow(w.workflow, { skills: listSkills(root) }) };
+        return { ...w, check: validateWorkflow(w.workflow, { skills: listSkills(root), root }) };
       }
       if (method === 'POST' && !c) {
         const r = saveWorkflow(root, b, body?.workflow, body?.layout ?? {});
         broadcast('change', { paths: [`workflows/${b}`] });
-        return { ok: true, file: r.file, check: validateWorkflow(body.workflow, { skills: listSkills(root) }) };
+        return { ok: true, file: r.file, check: validateWorkflow(body.workflow, { skills: listSkills(root), root }) };
       }
       if (method === 'POST' && c === 'delete' && !d) {
         deleteWorkflow(root, b);
@@ -172,7 +187,7 @@ export async function startServer(opts) {
         const only = url.searchParams.get('workflow');
         const tasks = listTasks(root, all ? { all: true } : { user })
           .filter((t) => !only || t.workflow === only)
-          .map((t) => ({ ...t, done: isDone(root, t.rel) }));
+          .map((t) => ({ ...t, done: t.stage === 'done' || isDone(root, t.rel) }));
         return { user, all, runs: tasks };
       }
       if (!b || !c) throw new SgbError('not found', 404);
@@ -321,7 +336,8 @@ function watchFolder(base, mode, onChange) {
   const touch = (rel) => {
     const parts = rel.split(path.sep);
     if (parts[0] === 'local') return;
-    pending.add(parts[0] === 'tasks' ? parts.slice(0, 3).join('/') : parts.slice(0, 2).join('/'));
+    // tasks/<user>/runs/task-<N> for a run's files, tasks/<user>/<file or folder> for the rest
+    pending.add(parts[0] === 'tasks' ? parts.slice(0, parts[2] === 'runs' ? 4 : 3).join('/') : parts.slice(0, 2).join('/'));
     timer ??= setTimeout(() => {
       const keys = [...pending].filter(Boolean);
       pending = new Set();
@@ -341,6 +357,8 @@ function watchFolder(base, mode, onChange) {
       /** @type {[string, string][]} */
       const dirs = [[path.join('workflows', 'x'), path.join(base, 'workflows')]];
       for (const t of listTaskDirs(path.dirname(base), { all: true })) dirs.push([path.relative(base, t.abs), t.abs]);
+      // tasks.md, archive/ and specs/ (lastActivity walks runs/ too, which only costs a little)
+      for (const u of listUsers(path.dirname(base), { all: true })) dirs.push([path.join('tasks', u, 'tasks.md'), path.join(base, 'tasks', u)]);
       for (const [key, dir] of dirs) {
         // listing the folder also refreshes Docker Desktop's cached view of it
         const m = fs.existsSync(dir) ? lastActivity(dir) : 0;

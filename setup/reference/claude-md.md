@@ -1,15 +1,15 @@
 # CLAUDE.md
 
-Every session loads CLAUDE.md: interactive ones, the builder, every reviewer, adjudicator
-and test author. So it's the place for rules that apply to **all** work, and the only
-place the suggestion mechanism needs to be defined.
+Every session loads CLAUDE.md: interactive ones, and every workflow step (the builder,
+triage, every reviewer and test author). So it's the place for rules that apply to **all**
+work.
 
 ## Where a piece of guidance belongs
 
 | Kind of guidance | Where it goes |
 |---|---|
 | A rule or rationale that steers all work in the repo (conventions, boundaries, deployment facts) | CLAUDE.md |
-| A check that only one discipline needs (frontend, data, infra and so on) | `.claude/skills/review-<bundle>/SKILL.md` |
+| A check that only one discipline needs (frontend, data, infra and so on) | `.claude/skills/review-<area>/SKILL.md` (see `review-skills.md`) |
 | How a pipeline stage should be done (planning, summaries, test writing) | `.claude/skills/<stage>/SKILL.md` |
 | What one feature, screen, filter or method does | The code, or a test if the test-writing skill's criteria call for one. Otherwise a code comment. |
 | General engineering practice the model already follows | Nowhere |
@@ -21,7 +21,7 @@ place the suggestion mechanism needs to be defined.
    below if they're missing, and merge with an existing section if one covers the same
    ground.
 3. **Move rules that only one discipline needs**, such as a frontend-only token rule, into
-   that bundle's skill. Ask the user before moving anything.
+   that area's review skill. Ask the user before moving anything.
 4. **Don't duplicate.** If a rule is already stated, don't add it again in different words.
 5. **Keep it short.** Aim for one line per rule and under about 150 lines in total. If
    it's longer, propose moving discipline-specific content into skills.
@@ -39,14 +39,35 @@ Copy these as they are, replacing the `<…>` placeholders with the repo's own d
 - <Anything every change must respect: e.g. migrations run before the new code deploys>
 
 ## Factory
-- Features go through `sgb run <task>`. Start from `sgb new <task>`.
-- Human gates: approve spec.md, approve architecture.md (multi-phase only), approve
-  summary.md, then QA. Approve by setting the frontmatter `status:` (or `qa:` in tasks.md)
-  and rerunning the script.
-- QA issues go in tasks.md as `- [ ] [qa] <what's wrong, where, what's expected>`.
-- Suggestions collected while building land in `sgb-orchestrator/tasks/<user>/<task>/suggestions.md`. Tick the ones
-  to adopt at the end.
+- Tasks live in `sgb-orchestrator/tasks/<your git user name>/tasks.md`, newest first: a
+  `## Task N: title` heading with `- [ ]` checkboxes. Add new tasks at the top (or
+  `sgb new "<title>"`), and only work on the task you were given.
+- Longer specs go in that user folder's `specs/` (a file, or a folder per bigger feature),
+  linked from the task.
+- Features go through `sgb run <N>`. People decide at the workflow's gates with
+  `sgb approve <N>` or `sgb changes <N> "<note>"` (or in the dashboard). A note becomes a
+  checkbox under the task. Never record gate decisions in markdown files.
+- QA issues go under the task as `- [ ] [qa] <what's wrong, where, what's expected>`.
+- A run stops for you only where a step flagged that a person is needed (or a loop hits
+  its limit); otherwise it runs to the end. Each run's files are in
+  `tasks/<user>/runs/task-N/` while it runs.
+- A finished run adds `Result: <what was done and why>` under the task's heading and
+  deletes its run folder. Runs don't commit; review the changes and commit them yourself.
 
+## Maintaining this file
+- One line per rule, written as an instruction, under the heading it belongs to.
+- When adding a rule, sharpen or merge an existing line in preference to adding a new one.
+- Remove rules that no longer apply. Shorter files are followed more reliably.
+````
+
+## Optional: Suggestions
+
+The engine doesn't use suggestions. Offer this section to the user for interactive
+sessions, where it turns corrections into proposed rules. Add it only if they want it, and
+if the repo already has suggestion or feedback rules, merge them into one section. The user
+adopts a suggestion by asking Claude to apply it.
+
+````markdown
 ## Suggestions
 When the user corrects your work, and at the end of every review, check whether the
 correction or finding implies a general rule. If it does, end your message with one line
@@ -65,27 +86,5 @@ Suggestion of addition to [CLAUDE.md | .claude/skills/<name>/SKILL.md] - "<thing
 - If the correction yields no general rule, suggest nothing.
 - Target CLAUDE.md when the rule applies to all work, and the skill file when only that
   discipline or stage needs it. Check that the target doesn't already cover it.
-- Don't apply a suggestion yourself unless asked. In factory runs, put suggestions in the
-  reply's `suggestions` field instead of the message text.
-
-## Maintaining this file
-- One line per rule, written as an instruction, under the heading it belongs to.
-- When adding a rule, sharpen or merge an existing line in preference to adding a new one.
-- Remove rules that no longer apply. Shorter files are followed more reliably.
+- Don't apply a suggestion yourself unless asked.
 ````
-
-## How suggestions flow
-
-1. **Interactive sessions.** When the user corrects Claude, the `Suggestions` rules make it
-   end its reply with suggestion lines. The user adopts them by asking Claude to apply
-   them.
-2. **Factory runs.** Reviewers, the adjudicator, the builder (when it acts on human-added
-   tasks, notes or disputes) and the test author return suggestions in their JSON replies.
-   Reviewer suggestions go through the adjudicator before they're kept. The script appends
-   everything to `sgb-orchestrator/tasks/<user>/<task>/suggestions.md`, with exact duplicates removed.
-3. **Retro.** After QA sign-off, a fresh session consolidates `suggestions.md` together with
-   the human corrections (QA tasks, gate notes, disputes) and what QA caught that review
-   missed. It applies the rules above strictly and rewrites the file as a clean checklist.
-4. **Learn gate.** The person ticks the suggestions to adopt, edits their wording if needed,
-   and sets `status: approved`. A fresh session then applies only the ticked lines to
-   CLAUDE.md or the skills, and they land in the PR.

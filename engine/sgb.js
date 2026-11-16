@@ -8,12 +8,13 @@
  *   sgb setup                    rerun the setup agent (re-scan the repo, refresh skills)
  *   sgb import <name|url> [--update]  import another system's skills, tools and workflow
  *   sgb packs                    list imported packs
- *   sgb new <task> [--workflow <name>]  create a task in your user folder
- *   sgb run <task> [--no-wait]   run or resume a task through its workflow; waits at gates
+ *   sgb new ["<title>"] [--workflow <name>]  add "## Task N" at the top of your tasks.md
+ *   sgb run [N] [--no-wait]      run or resume Task N (default: the newest) through its workflow; waits at gates
+ *   sgb archive                  move tasks past the newest 3 from tasks.md to archive/ (sgb new and run do this too)
  *   sgb status [--all]           list tasks: workflow, current step, what each waits on
- *   sgb approve <task> [--run]   approve where the task waits (a gate, or a step to continue as passed)
- *   sgb changes <task> "<note>"  request changes where the task waits (the note becomes a task)
- *   sgb qa <task> "<issue>"      request changes with a [qa] issue
+ *   sgb approve <N> [--run]      approve where Task N waits (a gate, or a step to continue as passed)
+ *   sgb changes <N> "<note>"     request changes where Task N waits (the note becomes a checkbox under it)
+ *   sgb qa <N> "<issue>"         request changes with a [qa] issue
  *   sgb workflows                list the workflows and check them
  *   sgb dashboard [--port N] [--no-open]  open the workflow editor and active runs
  *   sgb whoami                   show your user folder
@@ -31,6 +32,7 @@ import * as paths from './paths.js';
 import { DIR, PKG, SgbError, resolveTask } from './paths.js';
 import { acquireLock, readLock } from './runlock.js';
 import { listTasks } from './state.js';
+import { listTasksFile, tidyTasks } from './tasks.js';
 import { listSkills, listWorkflows, loadWorkflow, validateWorkflow } from './workflow.js';
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
@@ -38,7 +40,8 @@ const VERSION = MANIFEST.version;
 /** Where the repo's wrapper fetches the tool from: a pinned git tag, or this checkout when developing locally. */
 const SOURCE = process.env.SGB_SOURCE
   ?? (fs.existsSync(path.join(PKG, '.git')) ? `local:${PKG}` : `${MANIFEST.sgb.source}#v${VERSION}`);
-const STAGE_SKILLS = ['plan', 'build', 'architect', 'architecture-review', 'adjudicate', 'summary', 'test-writing', 'test-review', 'retro'];
+/** The .gitignore line for raw claude output, run locks and pending decisions. */
+const RAW_IGNORE = `${DIR}/tasks/*/runs/*/raw/`;
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -85,9 +88,18 @@ function defaultBranch(root) {
   return 'main';
 }
 
-/** Resolve a task name or path to its folder, checked against the write allowlist. @param {string} root @param {string} name */
-function task(root, name) {
-  return attempt(() => resolveTask(root, paths.taskDir(root, name), name));
+/** Resolve a task number (or run folder path) to its run folder, checked against the write allowlist. @param {string} root @param {string} ref */
+function task(root, ref) {
+  return attempt(() => resolveTask(root, paths.taskDir(root, ref)));
+}
+
+/** Number new tasks and archive old ones in your tasks.md, saying what moved. @param {string} root */
+function tidy(root) {
+  const r = attempt(() => tidyTasks(root, userSlug()));
+  const list = (/** @type {number[]} */ ns) => ns.sort((a, b) => b - a).map((n) => `Task ${n}`).join(', ');
+  if (r.numbered.length) console.log(`Numbered: ${list(r.numbered)}`);
+  if (r.archived.length) console.log(`Archived: ${list(r.archived)} (${DIR}/tasks/${userSlug()}/archive/)`);
+  return r;
 }
 
 // ── commands ────────────────────────────────────────────────────────────────
@@ -133,8 +145,9 @@ function cmdInit(opts) {
   } else write('sgb', wrapperScript(), 0o755);
   // templates/tasks/Username/ becomes tasks/<user>/ (existing files are kept)
   const userTemplate = path.join(PKG, 'templates', 'tasks', 'Username');
-  for (const f of fs.existsSync(userTemplate) ? fs.readdirSync(userTemplate) : []) {
-    write(path.join('tasks', user, f), fs.readFileSync(path.join(userTemplate, f), 'utf8'));
+  const files = fs.existsSync(userTemplate) ? fs.readdirSync(userTemplate, { recursive: true, encoding: 'utf8' }) : [];
+  for (const f of files.sort()) {
+    if (fs.statSync(path.join(userTemplate, f)).isFile()) write(path.join('tasks', user, f), fs.readFileSync(path.join(userTemplate, f), 'utf8'));
   }
 
   // starter skills: copied into .claude/skills/ unless the repo already has one by that name
@@ -147,7 +160,7 @@ function cmdInit(opts) {
   }
 
   const gi = path.join(root, '.gitignore');
-  const ignore = ['# sgb-orchestrator', `${DIR}/local/`, `${DIR}/tasks/*/*/runs/`];
+  const ignore = ['# sgb-orchestrator', `${DIR}/local/`, RAW_IGNORE];
   const current = fs.existsSync(gi) ? fs.readFileSync(gi, 'utf8') : '';
   const missing = ignore.filter((l) => !current.split('\n').includes(l));
   if (missing.length > 1 || (missing.length === 1 && missing[0] !== ignore[0])) {
@@ -254,10 +267,16 @@ function launchAgent(root, file, task) {
   process.exit(r.status ?? 1);
 }
 
-/** @param {string} name @param {{ workflow?: string }} opts */
-function cmdNew(name, opts) {
+/** @param {string} title @param {{ workflow?: string }} opts */
+function cmdNew(title, opts) {
   const root = repoRoot();
-  for (const l of attempt(() => newTask(root, name, undefined, opts.workflow)).lines) console.log(l);
+  for (const l of attempt(() => newTask(root, userSlug(), { title, workflow: opts.workflow })).lines) console.log(l);
+}
+
+function cmdArchive() {
+  const root = repoRoot();
+  const r = tidy(root);
+  if (!r.numbered.length && !r.archived.length) console.log('Nothing to archive.');
 }
 
 function cmdWorkflows() {
@@ -266,7 +285,7 @@ function cmdWorkflows() {
   let bad = false;
   for (const name of listWorkflows(root)) {
     const w = attempt(() => loadWorkflow(root, name));
-    const { errors, warnings } = validateWorkflow(w.workflow, { skills });
+    const { errors, warnings } = validateWorkflow(w.workflow, { skills, root });
     bad ||= errors.length > 0;
     console.log(`${name.padEnd(20)}${String(w.workflow.nodes.length).padStart(3)} steps  ${w.builtin ? '(built in)' : w.file}`);
     for (const e of errors) console.log(`    ✗ ${e}`);
@@ -275,10 +294,18 @@ function cmdWorkflows() {
   process.exit(bad ? 1 : 0);
 }
 
-/** @param {string} name @param {{ 'no-wait'?: boolean }} [opts] */
-function cmdRun(name, opts = {}) {
-  if (process.env.SGB_IN_CONTAINER === '1') die(`runs happen on your machine, not in the container: ./${DIR}/sgb run ${name ?? '<task>'}`);
-  const t = task(repoRoot(), name);
+/** @param {string | undefined} ref @param {{ 'no-wait'?: boolean }} [opts] */
+function cmdRun(ref, opts = {}) {
+  if (process.env.SGB_IN_CONTAINER === '1') die(`runs happen on your machine, not in the container: ./${DIR}/sgb run ${ref ?? '<N>'}`);
+  const root = repoRoot();
+  tidy(root);
+  if (!ref) {
+    const top = listTasksFile(root, userSlug())[0];
+    if (!top?.number) die(`no tasks in ${DIR}/tasks/${userSlug()}/tasks.md. Add one at the top ("## Task 1: …"), or run sgb new "<title>"`);
+    ref = String(top.number);
+    console.log(`Running Task ${ref}${top.title ? `: ${top.title}` : ''}`);
+  }
+  const t = task(root, ref);
   const { command, args, options } = attempt(() => engineCommand(t, { wait: !opts['no-wait'] }));
   const lock = attempt(() => acquireLock(t.abs, 'cli'));
   // async, so the lock's heartbeat keeps running; Ctrl-C reaches the engine, which exits, then we do
@@ -290,7 +317,7 @@ function cmdRun(name, opts = {}) {
   });
   child.on('close', (code) => {
     lock.release();
-    if (code === EXIT.WAITING) console.log(waitingMessage(t.rel));
+    if (code === EXIT.WAITING) console.log(waitingMessage(t.number));
     process.exit(code ?? 1);
   });
 }
@@ -303,9 +330,11 @@ function cmdStatus(opts) {
   for (const t of tasks) {
     const who = opts.all ? `${t.user}/` : '';
     const running = t.running ? '▶ ' : '';
-    console.log(`${who}${t.task}`.padEnd(32) + t.workflow.padEnd(14) + `${running}${t.stage}`.padEnd(18) + (t.waiting_on ? `⏸ ${t.waiting_on}` : ''));
+    const name = `${who}Task ${t.number}${t.archived ? ' (archived)' : ''}`;
+    const title = t.title.length > 34 ? `${t.title.slice(0, 33)}…` : t.title;
+    console.log(name.padEnd(opts.all ? 32 : 20) + title.padEnd(36) + t.workflow.padEnd(14) + `${running}${t.stage}`.padEnd(18) + (t.waiting_on ? `⏸ ${t.waiting_on}` : ''));
   }
-  if (!tasks.length) console.log(`No tasks yet. Create one with: sgb new <task>`);
+  if (!tasks.length) console.log(`No tasks yet. Add one at the top of ${DIR}/tasks/${userSlug()}/tasks.md, or run: sgb new "<title>"`);
 }
 
 /** @param {string} name @param {{ run?: boolean }} opts */
@@ -313,7 +342,7 @@ function cmdApprove(name, opts) {
   const t = task(repoRoot(), name);
   for (const l of attempt(() => approve(t)).lines) console.log(l);
   if (opts.run) cmdRun(name);
-  else if (!readLock(t.abs)) console.log(`Continue with: sgb run ${name}`);
+  else if (!readLock(t.abs)) console.log(`Continue with: sgb run ${t.number}`);
 }
 
 /** @param {string} name @param {string} note */
@@ -394,20 +423,22 @@ function cmdDoctor() {
   if (cfg) {
     check(!!cfg.test_command, `test command set (${cfg.test_command})`);
     check(!!git(['rev-parse', '--verify', '--quiet', cfg.main_branch], root), `main branch "${cfg.main_branch}" exists`);
-    for (const b of Object.keys(cfg.bundles ?? {})) {
-      const skill = cfg.bundles[b].skill ?? `review-${b}`;
-      check(fs.existsSync(path.join(root, '.claude', 'skills', skill, 'SKILL.md')), `skill ${skill} (bundle "${b}")`);
-      const paths = cfg.bundles[b].paths;
-      if (paths) check(paths.some((/** @type {string} */ p) => p.includes('*') || fs.existsSync(path.join(root, p))), `bundle "${b}" paths look real`);
+  }
+  // every workflow is valid and every skill its steps use exists
+  const skills = listSkills(root);
+  for (const name of listWorkflows(root)) {
+    try {
+      const { errors, warnings } = validateWorkflow(loadWorkflow(root, name).workflow, { skills, root });
+      check(!errors.length && !warnings.some((w) => /skill|doesn't exist/.test(w)), `workflow ${name}${[...errors, ...warnings].map((m) => `\n    ${m}`).join('')}`);
+    } catch (e) {
+      check(false, `workflow ${name}: ${/** @type {Error} */ (e).message}`);
     }
   }
-  for (const s of STAGE_SKILLS) check(fs.existsSync(path.join(root, '.claude', 'skills', s, 'SKILL.md')), `stage skill ${s}`);
   const claudeMd = path.join(root, 'CLAUDE.md');
   const cm = fs.existsSync(claudeMd) ? fs.readFileSync(claudeMd, 'utf8') : '';
-  check(/suggest/i.test(cm), 'CLAUDE.md has suggestion rules');
   check(/sgb/.test(cm), 'CLAUDE.md mentions the sgb workflow');
   const gi = fs.existsSync(path.join(root, '.gitignore')) ? fs.readFileSync(path.join(root, '.gitignore'), 'utf8') : '';
-  check(gi.includes(`${DIR}/tasks/*/*/runs/`), '.gitignore excludes run logs');
+  check(gi.split('\n').includes(RAW_IGNORE), `.gitignore excludes raw run output (${RAW_IGNORE})`);
   if (fs.existsSync(path.join(root, DIR, 'compose.yaml'))) check(gi.includes(`${DIR}/local/`), '.gitignore excludes local/ (Docker launcher state)');
   console.log(ok ? '\nAll checks passed.' : '\nSome checks failed.');
   process.exit(ok ? 0 : 1);
@@ -430,7 +461,8 @@ switch (cmd) {
   case 'setup': launchSetup(repoRoot(), false); break;
   case 'import': cmdImport(a, values); break;
   case 'packs': cmdPacks(); break;
-  case 'new': cmdNew(a, values); break;
+  case 'new': cmdNew(positionals.slice(1).join(' '), values); break;
+  case 'archive': cmdArchive(); break;
   case 'run': cmdRun(a, values); break;
   case 'status': cmdStatus(values); break;
   case 'approve': cmdApprove(a, values); break;

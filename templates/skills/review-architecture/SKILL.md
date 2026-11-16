@@ -1,11 +1,11 @@
 ---
 name: review-architecture
-description: Review the whole change set against architecture.md: boundaries, consistency and readiness for later phases.
+description: Review the whole change set as a design: boundaries, dependency direction, consistency with existing patterns, and readiness for later phases.
 ---
 
 Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.
 
-- ARCH-01 The code matches the approved architecture.md; deviations are explained in the code or the doc.
+- ARCH-01 If the task has an architecture.md or a spec describing the design, the code matches it; deviations are explained. Otherwise judge the design on its own terms.
 - ARCH-02 Module boundaries and dependency direction hold; no new cycles.
 - ARCH-03 The same problem is solved the same way as elsewhere in the repo.
 - ARCH-04 Later phases in tasks.md are still feasible with what was built.

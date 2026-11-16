@@ -1,6 +1,6 @@
 ---
 name: review-backend
-description: Review staged server changes for layering, access control, queries, concurrency, scaling and error contracts.
+description: Review server changes for layering, access control, queries, concurrency, scaling and error contracts.
 ---
 
 Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.

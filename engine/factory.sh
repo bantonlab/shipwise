@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
 # factory.sh: the sgb-orchestrator engine. Runs one task through its workflow.
-# Normally started by `sgb run <task>`.
+# Normally started by `sgb run <N>`.
 #
-#   SGB_HOME=<package dir> engine/factory.sh sgb-orchestrator/tasks/<user>/<task> [--no-wait]
+#   SGB_HOME=<package dir> engine/factory.sh sgb-orchestrator/tasks/<user>/runs/task-<N> [--no-wait]
 #
-# The workflow is sgb-orchestrator/workflows/<name>.json, where <name> is `workflow:` in the
-# task's spec.md frontmatter (default "default"; without a repo file, the package's
+# The task is the "## Task <N>" section of the user's tasks.md (or of an archive/<n>-archive.md
+# file, once it has moved there). The argument is its run folder, where state, logs and
+# feedback go. The workflow is sgb-orchestrator/workflows/<name>.json, where <name> comes from a
+# `Workflow: <name>` line in the task (default "default"; without a repo file, the package's
 # templates/workflows/default.json). See engine/workflow.js for the format.
 #
-# The script owns every decision: it runs a step, reads the step's outcome, and follows the
-# arrow for that outcome. Each Claude step is its own `claude -p` process. "builder" steps
-# resume one shared session; "fresh" steps and reviewers always start clean.
+# The script owns every decision: it runs a step, reads its outcome, and follows the arrow for
+# that outcome. Each Skill step is one `claude -p` process with the step's skills: "builder"
+# steps resume one shared session, "fresh" steps start clean. Each step's feedback (a review's
+# findings, a failing test's output, a person's note) goes to the next step. Steps can decide
+# the workflow's named decisions, and a step with `when: <decision>` is skipped unless that
+# decision was made.
 #
 # At a gate, or when an outcome has no arrow, the run waits for a person (sgb approve /
-# sgb changes, or the gate node in the dashboard) and then carries on. With --no-wait it
-# exits 10 instead, and the next `sgb run` resumes there.
+# sgb changes, or the dashboard, which write raw/decision.json) and then carries on. With
+# --no-wait it exits 10 instead, and the next `sgb run` resumes there. At an End step the run
+# folder is deleted (unless the step says keep): the task's Result line is what's left.
 #
 # Exit codes: 0 done, 10 waiting on a person (--no-wait), 1 error.
 # Requires: bash 4+, git, jq, claude.
@@ -22,8 +28,8 @@ set -euo pipefail
 shopt -s nullglob
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-SPEC=${1:?usage: factory.sh sgb-orchestrator/tasks/<user>/<task> [--no-wait]}
-SPEC=${SPEC%/}
+SPEC=${1:?usage: factory.sh sgb-orchestrator/tasks/<user>/runs/task-<N> [--no-wait]}
+SPEC=${SPEC%/}   # the run folder
 NO_WAIT=$([[ ${2:-} == --no-wait ]] && echo 1 || true)
 POLL=${SGB_GATE_POLL:-2}
 ROOT=$(git rev-parse --show-toplevel)
@@ -31,13 +37,17 @@ cd "$ROOT"
 
 FACTORY="$ROOT/sgb-orchestrator"
 CFG="$FACTORY/config.json"
-SCHEMAS="$HERE/schemas"
+SCHEMA="$HERE/schemas/step.json"
 STATE="$SPEC/state.json"
-RUNS="$SPEC/runs"
+RUNS="$SPEC/raw"   # gitignored: raw claude output, run.lock, decision.json
 LOG="$SPEC/factory.log"
+FEEDBACK_LOG="$SPEC/feedback.md"
 SLUG=$(basename "$SPEC")
+NUM=${SLUG#task-}
+[[ $NUM =~ ^[1-9][0-9]*$ && $(basename "$(dirname "$SPEC")") == runs ]] || { echo "factory.sh: not a run folder: $SPEC" >&2; exit 1; }
+USERDIR=$(dirname "$(dirname "$SPEC")")
 DECISION="$RUNS/decision.json"
-mkdir -p "$RUNS" "$SPEC/reviews" "$SPEC/logs"
+mkdir -p "$RUNS" "$SPEC/logs"
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 cfg()     { jq -r "$1" "$CFG"; }
@@ -46,21 +56,6 @@ set_st()  { local t; t=$(mktemp); jq "$@" "$STATE" > "$t" && mv "$t" "$STATE"; }
 log()     { printf '%s %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG" >&2; }
 die()     { log "ERROR: $*"; exit 1; }
 has_err() { jq -e 'has("error")' >/dev/null; }   # reads JSON on stdin
-
-# fm FILE KEY: read one key from a markdown file's frontmatter
-fm() {
-  [[ -f $1 ]] || return 0
-  awk -v k="$2" 'NR==1 && $0!="---" {exit} NR>1 && $0=="---" {exit}
-    NR>1 && index($0, k":")==1 { sub("^" k ":[ \t]*", ""); print; exit }' "$1"
-}
-
-# set_fm FILE KEY VALUE: set one frontmatter key (the gate reset after "changes")
-set_fm() {
-  local t; t=$(mktemp)
-  awk -v k="$2" -v v="$3" 'NR==1 && $0=="---" {infm=1; print; next}
-    infm && $0=="---" { if (!done) print k ": " v; infm=0; print; next }
-    infm && index($0, k":")==1 { print k ": " v; done=1; next } { print }' "$1" > "$t" && mv "$t" "$1"
-}
 
 # model ROLE_OR_LABEL...: first non-empty model in config for the given keys
 model() {
@@ -74,23 +69,36 @@ spent() {
   jq -s 'map(.total_cost_usd // 0) | add * 100 | round / 100' "${f[@]}"
 }
 
-checkpoint() {   # commit everything and move review_base to the new HEAD
-  git add -A
-  git commit -q --allow-empty -m "factory($SLUG): $1"
-  set_st --arg s "$(git rev-parse HEAD)" '.review_base=$s'
+# ── the task ─────────────────────────────────────────────────────────────────
+# The task can move from tasks.md to the archive while it runs, so it's looked up each time.
+HEADING="^## Task[[:blank:]]+$NUM([^0-9]|\$)"
+
+task_file() {   # the file holding "## Task N" (tasks.md, else an archive file), or nothing
+  local f
+  for f in "$USERDIR/tasks.md" "$USERDIR"/archive/*-archive.md; do
+    grep -qE "$HEADING" "$f" 2>/dev/null && { printf '%s' "$f"; return; }
+  done
+  return 0
 }
 
-bundle_skill() { jq -r --arg b "$1" '.bundles[$b].skill // ("review-" + $b)' "$CFG"; }
+task_section() {   # the task's section: its heading up to the next "## Task" heading
+  local f; f=$(task_file)
+  [[ -n $f ]] || return 0
+  awk -v h="$HEADING" '/^## Task([ \t]|:|-|$)/ { if (on) exit; if ($0 ~ h) on=1 } on { print }' "$f"
+}
 
-# collect SOURCE < JSON: append the reply's suggestions to suggestions.md, skipping exact duplicates
-SUGG="$SPEC/suggestions.md"
-collect() {
-  local j line; j=$(cat)
-  jq -e '(.suggestions // []) | length > 0' <<<"$j" >/dev/null 2>&1 || return 0
-  [[ -f $SUGG ]] || printf -- '---\nstatus: collecting\n---\n\n# Suggestions\n\n' > "$SUGG"
-  while IFS= read -r line; do
-    grep -qF -- "$line" "$SUGG" || printf '%s <!-- %s -->\n' "$line" "$1" >> "$SUGG"
-  done < <(jq -r '.suggestions[] | "- [ ] Suggestion of addition to \(.target) - \"\(.text)\""' <<<"$j")
+task_ref() {   # how prompts name the task
+  printf 'Task %s in %s' "$NUM" "$(task_file)"
+}
+
+task_specs() {   # the spec files and folders the task links to under specs/, or a note that it has none
+  local s list=()
+  while read -r s; do
+    s=${s%.}
+    if [[ -e $USERDIR/$s ]]; then list+=("$USERDIR/$s"); fi
+  done < <(task_section | grep -oE 'specs/[A-Za-z0-9._/-]+' | sort -u)
+  if (( ${#list[@]} )); then printf '%s' "${list[*]}"
+  else printf 'none (%s is the whole spec)' "$(task_ref)"; fi
 }
 
 # ── config and workflow ──────────────────────────────────────────────────────
@@ -99,17 +107,16 @@ TEST_CMD=$(cfg '.test_command // "true"')
 BUILDER_TOOLS=$(cfg '.tools.builder | join(",")')
 REVIEWER_TOOLS=$(cfg '.tools.reviewer | join(",")')
 RUN_BUDGET=$(cfg '.limits.max_cost_per_run_usd // 10')
-EXCLUDE=":(exclude)$SPEC"
-DIFF_ARGS="-- . '$EXCLUDE'"   # as text, for prompts
+EXCLUDE=":(exclude)sgb-orchestrator/tasks"   # task lists, specs and run files aren't part of the change
 
 [[ $(git branch --show-current) != "$MAIN" ]] || die "refusing to run on $MAIN; use a feature branch or worktree"
-[[ -f $SPEC/spec.md ]] || die "$SPEC/spec.md not found"
-[[ -f $SPEC/tasks.md ]] || die "$SPEC/tasks.md not found (create tasks with \`sgb new <task>\`)"
+[[ -n $(task_file) || -f $STATE ]] || die "there's no \"## Task $NUM\" in $USERDIR/tasks.md or its archive"
 
 if [[ -f $STATE ]]; then
   WF_NAME=$(st '.workflow // "default"')
 else
-  WF_NAME=$(fm "$SPEC/spec.md" workflow); WF_NAME=${WF_NAME:-default}
+  WF_NAME=$(task_section | sed -nE 's/^[Ww]orkflow:[ \t]*([a-z0-9][a-z0-9-]*)[ \t]*$/\1/p' | head -1)
+  WF_NAME=${WF_NAME:-default}
 fi
 WF="$FACTORY/workflows/$WF_NAME.json"
 if [[ ! -f $WF ]]; then
@@ -118,46 +125,62 @@ if [[ ! -f $WF ]]; then
 fi
 jq -e '.nodes and .edges and .start' "$WF" >/dev/null || die "$WF isn't a valid workflow"
 
-# nf NODE FIELD: one field of a step, or empty
+# nf NODE FIELD: one field of a step, or empty (lists are joined with spaces)
 nf() { jq -r --arg id "$1" --arg k "$2" '(.nodes[] | select(.id == $id) | .[$k]) // empty | if type == "array" then join(" ") else tostring end' "$WF"; }
+# nl NODE FIELD: a list field of a step, one item per line
+nl() { jq -r --arg id "$1" --arg k "$2" '(.nodes[] | select(.id == $id) | .[$k]) // empty | if type == "array" then .[] else . end' "$WF"; }
 title() { local t; t=$(nf "$1" title); printf '%s' "${t:-$1}"; }
 
 if [[ ! -f $STATE ]]; then
   h=$(git rev-parse HEAD)
   jq -n --arg h "$h" --arg wf "$WF_NAME" --arg start "$(jq -r .start "$WF")" \
-    '{workflow:$wf, node:$start, waiting_on:null, waiting_kind:null, waiting_outcome:null, base_sha:$h, review_base:$h,
-      builder_session:null, last_bundles:[], counts:{}, cycle:0, last_log:null, last_review:null, flags:{}}' > "$STATE"
+    '{workflow:$wf, node:$start, waiting_on:null, waiting_kind:null, waiting_outcome:null, base_sha:$h,
+      builder_session:null, counts:{}, flags:{}, feedback:null, last_log:null}' > "$STATE"
 fi
+BASE=$(st .base_sha)
+CHANGES="\`git diff $BASE -- . '$EXCLUDE'\` (everything since the run started, committed or not) and \`git status --short\` for new files"
 
-# subst TEXT: fill in {task} {spec} {tasks} {last_log} {last_review} {test_command}
+# subst TEXT: fill in {task} {tasks} {spec} {run} {changes} {feedback} {last_log} {test_command}
+#   {task}  "Task N in <file>"          {tasks}    the file holding the task (tasks.md or an archive)
+#   {spec}  the specs/ files it links    {run}      the run folder (logs/, feedback.md …)
+#   {changes} how to see the change set  {feedback} what the previous step passed on
 subst() {
   local s=$1
-  s=${s//"{task}"/$SPEC}
-  s=${s//"{spec}"/$SPEC/spec.md}
-  s=${s//"{tasks}"/$SPEC/tasks.md}
+  s=${s//"{task}"/$(task_ref)}
+  s=${s//"{tasks}"/$(task_file)}
+  s=${s//"{spec}"/$(task_specs)}
+  s=${s//"{run}"/$SPEC}
+  s=${s//"{changes}"/$CHANGES}
+  s=${s//"{feedback}"/$(st '.feedback.text // "(none)"')}
   s=${s//"{last_log}"/$(st '.last_log // "the latest log in logs/"')}
-  s=${s//"{last_review}"/$(st '.last_review // "the latest folder in reviews/"')}
   s=${s//"{test_command}"/$TEST_CMD}
   printf '%s' "$s"
 }
 
+# feedback FROM TEXT: what the next step gets (empty TEXT clears it); also kept in feedback.md
+feedback() {
+  if [[ -z ${2//[[:space:]]/} ]]; then set_st '.feedback=null'; return; fi
+  set_st --arg f "$1" --arg t "$2" '.feedback={from:$f, text:$t}'
+  printf '## %s · %s\n\n%s\n\n' "$(date '+%F %T')" "$1" "$2" >> "$FEEDBACK_LOG"
+}
+
 # ── claude runner ────────────────────────────────────────────────────────────
-# ask ROLE LABEL SCHEMA PROMPT [MODEL]: prints the validated structured reply as JSON
+# ask ROLE LABEL PROMPT SCHEMA [MODEL] [EXTRA_TOOLS]: prints the validated structured reply as JSON
 #   builder  : resumes the builder session; may edit
 #   writer   : fresh; may edit
-#   reviewer : fresh; read-only (reviewers, adjudicator, router)
+#   reviewer : fresh; read-only
 ask() {
-  local role=$1 label=$2 schema=$3 prompt=$4 m=${5:-} resume="" f sid
-  local flags=(--output-format json --json-schema "$(cat "$SCHEMAS/$schema.json")"
-               --max-budget-usd "$RUN_BUDGET" --permission-mode dontAsk)
+  local role=$1 label=$2 prompt=$3 schema=$4 m=${5:-} extra=${6:-} resume="" f sid tools
+  local flags=(--output-format json --json-schema "$schema" --max-budget-usd "$RUN_BUDGET" --permission-mode dontAsk)
   case $role in
-    builder)  flags+=(--allowedTools "$BUILDER_TOOLS"); m=${m:-$(model "$label" builder)}
-              resume=$(st '.builder_session // empty') ;;
-    writer)   flags+=(--allowedTools "$BUILDER_TOOLS"); m=${m:-$(model "$label" writer)} ;;
-    reviewer) flags+=(--allowedTools "$REVIEWER_TOOLS" --disallowedTools "Edit,Write,NotebookEdit")
-              m=${m:-$(model "$label" reviewer)} ;;
+    builder)  tools=$BUILDER_TOOLS; m=${m:-$(model "$label" builder)}; resume=$(st '.builder_session // empty') ;;
+    writer)   tools=$BUILDER_TOOLS; m=${m:-$(model "$label" writer)} ;;
+    reviewer) tools=$REVIEWER_TOOLS; m=${m:-$(model "$label" reviewer)}
+              flags+=(--disallowedTools "Edit,Write,NotebookEdit") ;;
     *) die "unknown role $role" ;;
   esac
+  [[ -n $extra ]] && tools+=",$extra"
+  flags+=(--allowedTools "$tools")
   [[ -n $m ]] && flags+=(--model "$m")
   [[ -n $resume ]] && flags+=(--resume "$resume")
 
@@ -174,182 +197,110 @@ ask() {
 
 # ── prompts ──────────────────────────────────────────────────────────────────
 FRESH="You are starting fresh with no prior context on this work, like a teammate opening a PR cold. Rebuild context only from the files and commands named here and the repository itself."
-SUGGEST="Apply the Suggestions rules in CLAUDE.md. If they yield a general rule, put it in the suggestions field; otherwise leave it empty."
-CORRECTIONS="Treat tasks a person added and resolved disputes as corrections."
 
-p_route() { cat <<EOF
-$FRESH
-Changed files: run \`git diff --cached --name-only $1 $DIFF_ARGS\`; read the diff where needed.
-Available review bundles:
-$(jq -r '.bundles | to_entries[] | "- \(.key): \(.value.description // "")"' "$CFG")
-Already selected: $2.
-Add a bundle only if its scope clearly applies and the path rules missed it (for example a utility that now
-handles personal data). Don't add bundles speculatively.
-EOF
-}
-
-p_review() { cat <<EOF
-$FRESH
-Use the $(bundle_skill "$1") skill.
-Change set: \`git diff --cached $2 $DIFF_ARGS\` (the staged changes). Spec: $SPEC/spec.md.
-Architecture, if present: $SPEC/architecture.md. Read surrounding code as needed.
-For a large change set, split the review across subagents. Don't edit files.
-Report only real problems in this skill's scope. Set bundle to "$1". Prefix finding ids with "$1-" and
-cite the skill's check ID in "rule" when one applies.
-For findings the skill and CLAUDE.md don't already cover: $SUGGEST
-EOF
-}
-
-p_adjudicate() { cat <<EOF
-$FRESH
-Use the adjudicate skill. Independent reviewers produced these findings files: $1.
-Change set: \`git diff --cached $2 $DIFF_ARGS\`. Spec: $SPEC/spec.md.
-Verify each finding against the actual code. Merge duplicates (record merged ids). Reject false
-positives, findings out of a reviewer's scope, and style preferences no rule backs. Escalate only what needs a
-person's decision: spec ambiguity, a product trade-off, or a risk the code can't settle.
-Reviewers may include suggestions. Keep only those that meet the Suggestions rules in CLAUDE.md and that
-aren't already covered by CLAUDE.md or the target skill, merge duplicates, and return them in suggestions.
-EOF
-}
-
-p_fix() { cat <<EOF
-Independent reviewers found issues and an adjudicator verified them: $1 (the "confirmed" list).
-Fix every confirmed finding with severity blocker, major or minor. Fix nits only if trivial.
-If you believe a finding is wrong, don't fix it; list it under disputed with your reason. Don't commit.
-If a finding reveals a rule you'd have needed to get it right first time: $SUGGEST
-EOF
+skills_line() {   # NODE: which skills the step uses. An entry is a skill name in .claude/skills/,
+                  # a pattern of names (review-*), or a path to a file or folder of instructions
+  local e names=() files=() d
+  while IFS= read -r e; do
+    [[ -n $e ]] || continue
+    if [[ $e == */* || $e == *.md ]]; then
+      [[ -e $e ]] || log "WARN: $(title "$1"): $e doesn't exist"
+      files+=("$e")
+    elif [[ $e == *'*'* ]]; then
+      for d in .claude/skills/$e/; do [[ -f $d/SKILL.md ]] && names+=("$(basename "$d")"); done
+    else
+      names+=("$e")
+    fi
+  done < <(nl "$1" skills; nl "$1" skill)
+  (( ${#names[@]} )) && printf 'Use these skills: %s.\n' "$(IFS=,; echo "${names[*]}" | sed 's/,/, /g')"
+  (( ${#files[@]} )) && printf 'Read and follow these instructions (files, or every file in the folder): %s\n' "${files[*]}"
+  return 0
 }
 
 p_skill() {   # NODE
-  local skill prompt session ro
-  skill=$(nf "$1" skill); prompt=$(subst "$(nf "$1" prompt)"); session=$(nf "$1" session); ro=$(nf "$1" readOnly)
+  local prompt session ro decides d
+  prompt=$(subst "$(nf "$1" prompt)"); session=$(nf "$1" session); ro=$(nf "$1" readOnly)
   [[ $session == fresh || $ro == true ]] && printf '%s\n' "$FRESH"
-  [[ -n $skill ]] && printf 'Use the %s skill.\n' "$skill"
-  printf 'Task folder: %s (spec.md, tasks.md and the other files there).\n' "$SPEC"
+  skills_line "$1"
+  printf 'The task: %s (the "## Task %s" section; specs it links: %s). Work on that task only.\n' "$(task_ref)" "$NUM" "$(task_specs)"
+  [[ $(nf "$1" changes) == true ]] && printf 'The changes to work from: %s.\n' "$CHANGES"
+  if [[ -n $(st '.feedback.text // empty') ]]; then
+    printf '\nFeedback from the previous step (%s):\n%s\n\n' "$(st .feedback.from)" "$(st .feedback.text)"
+  fi
   [[ -n $prompt ]] && printf '%s\n' "$prompt"
-  [[ $ro == true ]] && printf "Don't edit files.\n"
-  printf "If you're blocked by something only a person can resolve, stop and report status blocked, with the reason in notes.\n"
-  printf '%s For each correction, %s\n' "$CORRECTIONS" "$SUGGEST"
+  decides=$(nl "$1" decides)
+  if [[ -n $decides ]]; then
+    printf '\nDecide each of these for the rest of this run and report it in flags, true or false. Steps that depend on a decision are skipped unless it is true, so say true only when the reason clearly applies:\n'
+    while IFS= read -r d; do
+      printf -- '- %s: %s\n' "$d" "$(jq -r --arg d "$d" '.decisions[$d] // "(no description)"' "$WF")"
+    done <<<"$decides"
+  fi
+  [[ $ro == true ]] && printf "\nDon't edit files."
+  if [[ $ro == true && $(nf "$1" changes) == true ]]; then
+    printf " Reply with outcome \"fail\" if something must change before the work goes further, with each problem in feedback (file:line, what's wrong, the fix); otherwise \"pass\", with anything worth passing on in feedback.\n"
+  else
+    printf '\nReply with outcome "pass" when this step is done, or "fail" only if you are blocked by something a person must resolve, with the reason in feedback. Otherwise use feedback, briefly, for what the next step should know.\n'
+  fi
 }
 
-# ── routing (review bundles) ─────────────────────────────────────────────────
-route() {   # prints the bundles for the staged change set since review_base, one per line
-  local base files fl out=() b pat f
-  base=$(st .review_base)
-  files=$(git diff --cached --name-only "$base" -- . "$EXCLUDE")
-  [[ -n $files ]] || return 0
-  fl=$(st '.flags // {}')
-
-  for b in $(jq -r '.bundles | keys[]' "$CFG"); do
-    if jq -e --arg b "$b" --argjson fl "$fl" \
-        '.bundles[$b] | (.always // false) or ([.when_flags[]? | $fl[.] == true] | any)' \
-        "$CFG" >/dev/null; then
-      out+=("$b"); continue
-    fi
-    while read -r pat; do
-      [[ -n $pat ]] || continue
-      while read -r f; do
-        # shellcheck disable=SC2053  # $pat is intentionally a glob
-        if [[ $f == $pat ]]; then out+=("$b"); continue 3; fi
-      done <<<"$files"
-    done < <(jq -r --arg b "$b" '.bundles[$b].paths[]?' "$CFG")
-  done
-
-  if [[ $(cfg '.router.model_assist // false') == true ]]; then
-    local j; j=$(ask reviewer router route "$(p_route "$base" "${out[*]}")")
-    has_err <<<"$j" || mapfile -t -O "${#out[@]}" out < <(jq -r '.add[]?' <<<"$j")
-  fi
-  printf '%s\n' "${out[@]}" | sort -u | grep -Fxf <(jq -r '.bundles | keys[]' "$CFG") || true
+schema_for() {   # NODE: step.json, with the step's decisions as required boolean flags
+  local d; d=$(nl "$1" decides | jq -R . | jq -sc 'map(select(. != ""))')
+  jq -c --argjson d "$d" 'if ($d | length) == 0 then del(.properties.flags) else
+      .required += ["flags"]
+      | .properties.flags = {type:"object", required:$d, properties:($d | map({(.): {type:"boolean"}}) | add)}
+    end' "$SCHEMA"
 }
 
 # ── steps ────────────────────────────────────────────────────────────────────
 # Each prints its outcome (pass | fail) on stdout; everything else goes to the log.
 
 step_skill() {   # NODE
-  local role=builder j m
+  local role=builder j t
   [[ $(nf "$1" session) == fresh ]] && role=writer
   [[ $(nf "$1" readOnly) == true ]] && role=reviewer
-  m=$(nf "$1" model)
-  j=$(ask "$role" "$1" done "$(p_skill "$1")" "$m")
-  if has_err <<<"$j"; then log "$(title "$1") failed: $j"; echo fail; return; fi
-  collect "$1" <<<"$j"
-  if [[ $(jq -r .status <<<"$j") == complete ]]; then echo pass; return; fi
-  log "$(title "$1") blocked: $(jq -r .notes <<<"$j")"
+  j=$(ask "$role" "$1" "$(p_skill "$1")" "$(schema_for "$1")" "$(nf "$1" model)" "$(nl "$1" tools | paste -sd, -)")
+  if has_err <<<"$j"; then log "$(title "$1") failed: $j"; feedback "$(title "$1")" ""; echo fail; return; fi
+  if [[ $(jq -r '.flags // {} | length' <<<"$j") != 0 ]]; then
+    # a decision, once made, holds for the rest of the run
+    set_st --argjson f "$(jq -c '.flags' <<<"$j")" '.flags = (.flags + ($f | with_entries(select(.value == true))))'
+    log "decided: $(jq -r '.flags | to_entries | map("\(.key)=\(.value)") | join(" ")' <<<"$j")"
+  fi
+  t=$(jq -r '.feedback // ""' <<<"$j")
+  feedback "$(title "$1")" "$t"
+  if [[ $(jq -r .outcome <<<"$j") == pass ]]; then echo pass; return; fi
+  log "$(title "$1"): fail: $t"
   echo fail
 }
 
 step_command() {   # NODE
-  local cmd out n
+  local cmd out n code=0
   cmd=$(subst "$(nf "$1" run)")
   n=$(( $(st --arg k "run:$1" '.counts[$k] // 0') + 1 ))
   set_st --arg k "run:$1" --argjson n "$n" '.counts[$k] = $n'
   out="$SPEC/logs/$1-$n.log"
   set_st --arg l "$out" '.last_log=$l'
-  if bash -c "$cmd" > "$out" 2>&1; then log "$(title "$1"): passed ($out)"; echo pass
-  else log "$(title "$1"): failed ($out)"; echo fail; fi
-}
-
-step_review() {   # NODE: route, parallel reviewers, adjudicate, fix, re-review flagged, up to N rounds
-  local node=$1 base bundles round dir b f v fx must list rounds
-  rounds=$(nf "$node" rounds); rounds=${rounds:-3}
-  base=$(st .review_base)
-  git add -A
-  bundles=$(nf "$node" bundles)
-  if [[ -z $bundles || $bundles == auto ]]; then bundles=$(route | tr '\n' ' '); fi
-  [[ -n ${bundles// /} ]] || { log "nothing to review"; echo pass; return; }
-  set_st --arg b "$bundles" '.last_bundles = ($b | split(" ") | map(select(. != "")))'
-  set_st '.cycle += 1'
-
-  for (( round=1; round<=rounds; round++ )); do
-    dir="$SPEC/reviews/$(date +%m%d-%H%M%S)-c$(st .cycle)-r$round"; mkdir -p "$dir"
-    set_st --arg d "$dir" '.last_review=$d'
-    git add -A
-    log "review round $round: $bundles"
-    for b in $bundles; do
-      ask reviewer "review-$b" findings "$(p_review "$b" "$base")" > "$dir/$b.json" &
-    done
-    wait
-    list=""
-    for b in $bundles; do
-      f="$dir/$b.json"
-      has_err < "$f" && { log "reviewer failed: $f"; echo fail; return; }
-      list+="$f "
-    done
-
-    v="$dir/verdict.json"
-    ask reviewer adjudicate verdict "$(p_adjudicate "$list" "$base")" > "$v"
-    has_err < "$v" && { log "adjudicator failed: $v"; echo fail; return; }
-    collect "review $(st .cycle).$round" < "$v"
-    jq -e '.escalate | length > 0' "$v" >/dev/null && { log "escalations: $v"; echo fail; return; }
-    jq -e '.confirmed | length == 0' "$v" >/dev/null && { log "review clean"; echo pass; return; }
-
-    must=$(jq '[.confirmed[] | select(.severity=="blocker" or .severity=="major")] | length' "$v")
-    fx=$(ask builder fix fix "$(p_fix "$v")"); echo "$fx" > "$dir/fix.json"
-    has_err <<<"$fx" && { log "fix run failed: $dir/fix.json"; echo fail; return; }
-    collect "fix $(st .cycle).$round" <<<"$fx"
-    jq -e '.disputed | length > 0' <<<"$fx" >/dev/null && { log "builder disputed findings: $dir/fix.json"; echo fail; return; }
-    (( must == 0 )) && { log "only minor findings, fixed"; echo pass; return; }
-
-    # re-review only the bundles with blocker or major findings
-    bundles=$(jq -r '[.confirmed[] | select(.severity=="blocker" or .severity=="major") | .bundle] | unique | join(" ")' "$v")
-    [[ -n $bundles ]] || bundles="core"
-  done
-  log "review round cap ($rounds) reached"; echo fail
-}
-
-gate_outcome() {   # NODE: approved | changes | (nothing: undecided)
-  local file key v
-  file="$SPEC/$(nf "$1" file)"; key=$(nf "$1" key)
-  v=$(fm "$file" "$key")
-  if [[ -n $v && $v == "$(nf "$1" approve)" ]]; then echo approved
-  elif [[ -n $v && $v == "$(nf "$1" changes)" ]]; then echo changes
-  fi
-  return 0
+  bash -c "$cmd" > "$out" 2>&1 || code=$?
+  if (( code == 0 )); then log "$(title "$1"): passed ($out)"; feedback "$(title "$1")" ""; echo pass; return; fi
+  log "$(title "$1"): failed ($out)"
+  feedback "$(title "$1")" "$(printf '`%s` failed (exit %s). Full output: %s. The last 40 lines:\n%s' "$cmd" "$code" "$out" "$(tail -n 40 "$out")")"
+  echo fail
 }
 
 # ── waiting for a person ─────────────────────────────────────────────────────
-# wait_for NODE KIND REASON: KIND is gate (decided in the gate's file) or stuck (decided in
-# runs/decision.json by sgb approve → "pass" or sgb changes → "retry"). Prints the decision.
+take_decision() {   # NODE: print the person's decision for this step and remove it (nothing if undecided).
+                    # A note that came with it becomes the feedback for the next step.
+  local o
+  [[ -f $DECISION ]] || return 0
+  o=$(jq -r --arg n "$1" 'select(.node == $n) | .outcome // empty' "$DECISION" 2>/dev/null || true)
+  [[ -n $o ]] || return 0
+  feedback "a person, at $(title "$1")" "$(jq -r '.note // ""' "$DECISION")"
+  rm -f "$DECISION"
+  printf '%s' "$o"
+}
+
+# wait_for NODE KIND REASON: KIND is gate or stuck. The decision is in raw/decision.json:
+# sgb approve → "approved" (gate) or "pass" (stuck); sgb changes → "changes" or "retry".
+# Prints the decision.
 wait_for() {
   local node=$1 kind=$2 reason=$3 o=""
   if [[ $(st '.waiting_on // empty') != "$reason" ]]; then
@@ -358,14 +309,9 @@ wait_for() {
   fi
   [[ -z $NO_WAIT ]] || exit 10
   printf '\n⏸  Waiting on you at "%s": %s\n   Decide with: sgb approve %s  or  sgb changes %s "<note>"  (or click the step in the dashboard).\n   Ctrl-C stops waiting; sgb run %s picks up here.\n\n' \
-    "$(title "$node")" "$reason" "$SLUG" "$SLUG" "$SLUG" >&2
+    "$(title "$node")" "$reason" "$NUM" "$NUM" "$NUM" >&2
   while :; do
-    if [[ $kind == gate ]]; then
-      o=$(gate_outcome "$node")
-    elif [[ -f $DECISION ]]; then
-      o=$(jq -r '.outcome // empty' "$DECISION" 2>/dev/null || true)
-      rm -f "$DECISION"
-    fi
+    o=$(take_decision "$node")
     [[ -n $o ]] && break
     sleep "$POLL"
   done
@@ -401,8 +347,7 @@ follow() {
     stuck "$node" "$o" "$(title "$node") → $(title "$to") has run $max times (its limit). Fix what's needed, then approve to continue as passed, or request changes to run $(title "$node") again."
     return
   fi
-  # a gate sent back with "changes" is reset, so the run waits there again next time
-  if [[ $(nf "$node" type) == gate && $o == changes ]]; then set_fm "$SPEC/$(nf "$node" file)" "$(nf "$node" key)" pending; fi
+  rm -f "$DECISION"   # a decision is for the step it was made at
   set_st --arg k "$key" --argjson n "$((n + 1))" --arg to "$to" '.counts[$k] = $n | .node = $to | .waiting_on = null | .waiting_kind = null'
   log "-> $to"
 }
@@ -425,22 +370,32 @@ while :; do
     continue
   fi
 
+  # a step that depends on a decision nobody made is skipped, and counts as passed
+  WHEN=$(nf "$NODE" when)
+  if [[ -n $WHEN && $TYPE != end && $(st --arg w "$WHEN" '.flags[$w] // false') != true ]]; then
+    log "skip: $NODE ($(title "$NODE"): $WHEN wasn't decided)"
+    follow "$NODE" "$([[ $TYPE == gate ]] && echo approved || echo pass)"
+    continue
+  fi
+
   case $TYPE in
     end)
-      set_st '.waiting_on=null'
-      log "Done. Total cost \$$(spent). Branch $(git branch --show-current) is ready for a PR."
+      log "Done. Total cost \$$(spent)."
+      if [[ $(nf "$NODE" keep) != true ]]; then
+        rm -rf "$SPEC"
+        printf 'Removed the run folder %s; the task'"'"'s Result line says what was done.\n' "$SPEC" >&2
+      fi
       exit 0 ;;
     gate)
-      o=$(gate_outcome "$NODE")
+      o=$(take_decision "$NODE")
       if [[ -z $o ]]; then
         msg=$(subst "$(nf "$NODE" message)")
-        o=$(wait_for "$NODE" gate "${msg:-Review $SPEC/$(nf "$NODE" file) and approve it.}")
+        o=$(wait_for "$NODE" gate "${msg:-Check the work so far and approve it, or request changes.}")
       fi
       follow "$NODE" "$o" ;;
-    skill|command|review)
+    skill|command)
       log "step: $(title "$NODE")"
       o=$("step_$TYPE" "$NODE")
-      if [[ $o == pass && $(nf "$NODE" commit) == true ]]; then checkpoint "$NODE"; fi
       follow "$NODE" "$o" ;;
     *) die "unknown step type $TYPE" ;;
   esac

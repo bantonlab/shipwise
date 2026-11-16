@@ -4,7 +4,7 @@ import { Runs } from './Runs.jsx';
 import { Setup } from './Setup.jsx';
 import { Icon } from './ui.jsx';
 
-/** Hash routes: #/setup[/<workflow>], #/runs[/<user>/<task>] */
+/** Hash routes: #/setup[/<workflow>], #/runs[/<user>/task-<N>] */
 function parseRoute(hash) {
   const p = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (p[0] === 'runs') return { mode: 'runs', user: p[1] ?? null, task: p[2] ?? null };

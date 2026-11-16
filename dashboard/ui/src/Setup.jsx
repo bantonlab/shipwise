@@ -4,25 +4,26 @@ import {
 } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { get, post, useResource } from './api.js';
-import { TYPE_META, edgeId, fallbackPosition, nodeTypes, toEdges } from './Diagram.jsx';
+import { TYPE_META, edgeId, fallbackPosition, nodeTypes, stepKind, toEdges } from './Diagram.jsx';
 import { ResizeHandle, useSidebarWidth } from './Resize.jsx';
 import { Button, Chip, ErrorNote, Icon } from './ui.jsx';
 
+// palette entries: a review is a Skill step that's fresh, read-only and gets the changes
 const NEW_STEP = {
-  skill: { title: 'New step', session: 'builder', prompt: '' },
-  review: { title: 'Review', bundles: 'auto', rounds: 3, commit: true },
-  command: { title: 'Command', run: '{test_command}' },
-  gate: { title: 'Gate', file: 'spec.md', key: 'status', approve: 'approved' },
-  end: { title: 'Done' },
+  skill: { type: 'skill', title: 'New step', session: 'builder', skills: [], prompt: '' },
+  review: { type: 'skill', title: 'Review', session: 'fresh', readOnly: true, changes: true, skills: ['review-core'], prompt: '' },
+  command: { type: 'command', title: 'Command', run: '{test_command}' },
+  gate: { type: 'gate', title: 'Gate', message: '' },
+  end: { type: 'end', title: 'Done' },
 };
 
 const BLANK = {
-  start: 'spec',
+  start: 'build',
   nodes: [
-    { id: 'spec', type: 'gate', title: 'Spec approval', file: 'spec.md', key: 'status', approve: 'approved' },
+    { id: 'build', type: 'skill', title: 'Build', session: 'builder', skills: ['build'], prompt: 'Implement every unchecked item in {task}. Tick each item in that section as you finish it. Don\'t commit.' },
     { id: 'done', type: 'end', title: 'Done' },
   ],
-  edges: [{ from: 'spec', to: 'done', on: 'approved' }],
+  edges: [{ from: 'build', to: 'done', on: 'pass' }],
 };
 
 export function Setup({ name, onPick, catalog }) {
@@ -164,11 +165,11 @@ function Editor({ name, names, onPick, catalog, reloadList }) {
     if (id && id !== state.fromNode.id) onConnect({ source: state.fromNode.id, target: id });
   };
 
-  const addStep = (type, position) => {
-    const base = type === 'end' ? 'done' : type;
+  const addStep = (kind, position) => {
+    const base = kind === 'end' ? 'done' : kind;
     let id = base;
     for (let i = 2; wf.nodes.some((n) => n.id === id); i++) id = `${base}-${i}`;
-    const step = { id, type, ...NEW_STEP[type] };
+    const step = { id, ...structuredClone(NEW_STEP[kind]) };
     change((w) => {
       w.nodes.push(step);
       if (!w.start) w.start = id;
@@ -408,7 +409,7 @@ function Editor({ name, names, onPick, catalog, reloadList }) {
 
         <aside className="inspector">
           {selectedStep ? (
-            <StepForm key={selectedStep.id} step={selectedStep} isStart={wf.start === selectedStep.id} catalog={catalog}
+            <StepForm key={selectedStep.id} step={selectedStep} isStart={wf.start === selectedStep.id} catalog={catalog} decisions={Object.keys(wf.decisions ?? {})}
               onChange={(p) => updateStep(selectedStep.id, p)} onRename={(id) => renameStep(selectedStep.id, id)}
               onStart={() => change((w) => ({ ...w, start: selectedStep.id }))} onDelete={removeSelected} />
           ) : selectedEdgeIndex >= 0 ? (
@@ -434,16 +435,25 @@ function Field({ label, hint, children }) {
   );
 }
 
-const VARS = 'Placeholders: {task} {spec} {tasks} {last_log} {last_review} {test_command}';
+const VARS = 'Placeholders: {task} {tasks} {spec} {run} {changes} {feedback} {last_log} {test_command}';
 
-function StepForm({ step, isStart, catalog, onChange, onRename, onStart, onDelete }) {
+/** A list field edited as one item per line. */
+function Lines({ value, onChange, placeholder, rows = 3 }) {
+  const [draft, setDraft] = useState((value ?? []).join('\n'));
+  return (
+    <textarea className="mono" rows={rows} value={draft} placeholder={placeholder}
+      onChange={(e) => { setDraft(e.target.value); const v = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean); onChange(v.length ? v : undefined); }} />
+  );
+}
+
+function StepForm({ step, isStart, catalog, decisions, onChange, onRename, onStart, onDelete }) {
   const [id, setId] = useState(step.id);
   const [idError, setIdError] = useState(null);
-  const meta = TYPE_META[step.type];
+  const meta = TYPE_META[stepKind(step)];
   const text = (k) => ({ value: step[k] ?? '', onChange: (e) => onChange({ [k]: e.target.value }) });
   const check = (k) => ({ checked: !!step[k], onChange: (e) => onChange({ [k]: e.target.checked || undefined }) });
   const skills = catalog?.skills ?? [];
-  const bundles = catalog?.bundles ?? [];
+  const stepSkillList = [...(step.skills ?? []), ...(step.skill ? [step.skill] : [])];
   return (
     <div className="form">
       <div className="form-head">
@@ -459,40 +469,53 @@ function StepForm({ step, isStart, catalog, onChange, onRename, onStart, onDelet
           onBlur={() => { if (id !== step.id && !onRename(id)) { setIdError('Lowercase letters, digits, - and _, and unique.'); setId(step.id); } }} />
       </Field>
 
+      {step.type !== 'end' && (
+        <Field label="Runs" hint="A step that depends on a decision is skipped (counting as passed or approved) unless a step decided it. Add decisions in the workflow panel.">
+          <select value={step.when ?? ''} onChange={(e) => onChange({ when: e.target.value || undefined })}>
+            <option value="">always</option>
+            {decisions.map((d) => <option key={d} value={d}>only if {d}</option>)}
+            {step.when && !decisions.includes(step.when) && <option value={step.when}>only if {step.when} (missing)</option>}
+          </select>
+        </Field>
+      )}
+
       {step.type === 'skill' && (
         <>
-          <Field label="Skill" hint={skills.length ? 'From .claude/skills/. Leave empty to run the prompt alone.' : 'No skills found in .claude/skills/ yet; type a name.'}>
-            <input list="skill-list" {...text('skill')} placeholder="(none)" />
-            <datalist id="skill-list">{skills.map((s) => <option key={s} value={s} />)}</datalist>
+          <Field label="Skills" hint="One per line: a skill name from .claude/skills/, a pattern such as review-*, or a path to a file or folder of instructions. Leave empty to run the prompt alone.">
+            <Lines value={stepSkillList} onChange={(v) => onChange({ skills: v, skill: undefined })} placeholder="build" />
           </Field>
-          <Field label="Prompt" hint={VARS}><textarea rows={6} {...text('prompt')} /></Field>
-          <Field label="Session" hint="Builder steps share one resumed session; fresh steps start clean, like a reviewer.">
+          {skills.length > 0 && (
+            <div className="checks small">
+              {skills.filter((x) => !stepSkillList.includes(x)).map((x) => (
+                <button key={x} type="button" className="link-btn" onClick={() => onChange({ skills: [...stepSkillList, x], skill: undefined })}>+ {x}</button>
+              ))}
+            </div>
+          )}
+          <Field label="Prompt" hint={`The step also gets the task, its specs, and the previous step's feedback. ${VARS}`}><textarea rows={5} {...text('prompt')} /></Field>
+          <Field label="Session" hint="Builder steps share one resumed session; fresh steps start clean.">
             <select value={step.session ?? 'builder'} onChange={(e) => onChange({ session: e.target.value })}>
               <option value="builder">Builder (resumed)</option>
               <option value="fresh">Fresh</option>
             </select>
           </Field>
-          <label className="check"><input type="checkbox" {...check('readOnly')} /> Read-only (can't edit files)</label>
+          <label className="check"><input type="checkbox" {...check('readOnly')} /> Read-only: reviews and decides, can't edit (always fresh)</label>
+          <label className="check"><input type="checkbox" {...check('changes')} /> Point it at the changes so far (git diff since the run started)</label>
+          {decisions.length > 0 && (
+            <Field label="Decides" hint="This step answers these with true or false. A decision, once true, stays true for the run.">
+              <div className="checks">
+                {decisions.map((d) => (
+                  <label key={d} className="check">
+                    <input type="checkbox" checked={(step.decides ?? []).includes(d)}
+                      onChange={(e) => { const cur = step.decides ?? []; const v = e.target.checked ? [...cur, d] : cur.filter((x) => x !== d); onChange({ decides: v.length ? v : undefined }); }} /> {d}
+                  </label>
+                ))}
+              </div>
+            </Field>
+          )}
+          <Field label="Extra tools" hint="One per line, on top of config.json tools, e.g. Bash(git commit *) for a commit step.">
+            <Lines value={step.tools} onChange={(v) => onChange({ tools: v })} rows={2} placeholder="(none)" />
+          </Field>
           <Field label="Model" hint="Optional. Overrides config.json models."><input {...text('model')} placeholder="(from config)" /></Field>
-        </>
-      )}
-
-      {step.type === 'review' && (
-        <>
-          <Field label="Bundles" hint="Auto routes by changed paths (config.json bundles).">
-            <div className="checks">
-              <label className="check"><input type="checkbox" checked={!Array.isArray(step.bundles)} onChange={(e) => onChange({ bundles: e.target.checked ? 'auto' : [] })} /> auto</label>
-              {Array.isArray(step.bundles) && bundles.map((b) => (
-                <label key={b} className="check">
-                  <input type="checkbox" checked={step.bundles.includes(b)}
-                    onChange={(e) => onChange({ bundles: e.target.checked ? [...step.bundles, b] : step.bundles.filter((x) => x !== b) })} /> {b}
-                </label>
-              ))}
-            </div>
-          </Field>
-          <Field label="Rounds" hint="Review, fix, re-review: at most this many times.">
-            <input type="number" min={1} max={10} value={step.rounds ?? 3} onChange={(e) => onChange({ rounds: Number(e.target.value) || undefined })} />
-          </Field>
         </>
       )}
 
@@ -502,16 +525,14 @@ function StepForm({ step, isStart, catalog, onChange, onRename, onStart, onDelet
 
       {step.type === 'gate' && (
         <>
-          <Field label="File" hint="In the task folder, e.g. spec.md or tasks.md."><input className="mono" {...text('file')} /></Field>
-          <Field label="Frontmatter key"><input className="mono" {...text('key')} /></Field>
-          <Field label="Approved value"><input className="mono" {...text('approve')} /></Field>
-          <Field label="Changes value" hint="Optional. Lets people request changes here (follow the changes arrow)."><input className="mono" {...text('changes')} placeholder="(approve only)" /></Field>
-          <Field label="Message" hint="What the person should check."><textarea rows={3} {...text('message')} /></Field>
+          <Field label="Message" hint={`What the person should check. ${VARS}`}><textarea rows={3} {...text('message')} /></Field>
+          <Field label="Show file" hint="Optional. A file in the task's run folder to show with the decision, e.g. suggestions.md."><input className="mono" {...text('file')} placeholder="(none)" /></Field>
+          <p className="muted small">People approve, or request changes if the gate has a <em>changes</em> arrow. The decision is kept with the run; notes become checkboxes under the task in tasks.md.</p>
         </>
       )}
 
-      {['skill', 'review', 'command'].includes(step.type) && (
-        <label className="check"><input type="checkbox" {...check('commit')} /> Commit when it passes</label>
+      {step.type === 'end' && (
+        <label className="check"><input type="checkbox" {...check('keep')} /> Keep the run folder (state, log, feedback) when the run ends</label>
       )}
 
       <div className="form-foot"><Button tone="ghost" icon="trash" onClick={onDelete}>Delete step</Button></div>
@@ -541,13 +562,40 @@ function EdgeForm({ edge, wf, catalog, onChange, onDelete }) {
 }
 
 function WorkflowForm({ wf, onChange }) {
+  const decisions = Object.entries(wf.decisions ?? {});
+  /** Replace the decisions, renaming references in steps when a name changes. */
+  const setDecisions = (entries, rename) => {
+    const nodes = rename ? wf.nodes.map((n) => ({
+      ...n,
+      ...(n.when === rename[0] ? { when: rename[1] } : {}),
+      ...(n.decides ? { decides: n.decides.map((d) => (d === rename[0] ? rename[1] : d)) } : {}),
+    })) : wf.nodes;
+    onChange({ decisions: entries.length ? Object.fromEntries(entries) : undefined, nodes });
+  };
   return (
     <div className="form">
       <div className="form-head"><h2>Workflow</h2></div>
       <Field label="Description"><textarea rows={3} value={wf.description ?? ''} onChange={(e) => onChange({ description: e.target.value })} /></Field>
+      <div className="field">
+        <span className="field-label">Decisions</span>
+        <span className="field-hint">Questions a step answers for each task (pick it under "Decides"); steps set to "only if" one are skipped unless it's true. Say when it applies.</span>
+        {decisions.map(([name, why], i) => (
+          <div key={i} className="decision-row">
+            <input className="mono" value={name} aria-label="Decision name"
+              onChange={(e) => { const v = e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'); setDecisions(decisions.map((d, k) => (k === i ? [v, d[1]] : d)), [name, v]); }} />
+            <textarea rows={2} value={why} aria-label="When it applies" onChange={(e) => setDecisions(decisions.map((d, k) => (k === i ? [d[0], e.target.value] : d)))} />
+            <button type="button" className="link-btn" onClick={() => setDecisions(decisions.filter((_, k) => k !== i))}>Remove</button>
+          </div>
+        ))}
+        <button type="button" className="link-btn" onClick={() => {
+          let n = 'decision';
+          for (let k = 2; wf.decisions?.[n] !== undefined; k++) n = `decision_${k}`;
+          setDecisions([...decisions, [n, '']]);
+        }}>+ Add a decision</button>
+      </div>
       <div className="help">
-        <p><strong>How it runs.</strong> <code>sgb run &lt;task&gt;</code> starts at the step with the flag and follows the arrow for each outcome. Gates wait for a person: approve or request changes in <em>Active Runs</em>, or with <code>sgb approve</code> / <code>sgb changes</code>.</p>
-        <p><strong>Pick a workflow for a task</strong> with <code>sgb new &lt;task&gt; --workflow &lt;name&gt;</code>, or <code>workflow: &lt;name&gt;</code> in its spec.md frontmatter.</p>
+        <p><strong>How it runs.</strong> <code>sgb run &lt;N&gt;</code> starts at the step with the flag and follows the arrow for each outcome. Each step's feedback goes to the next. Gates wait for a person: approve or request changes in <em>Active Runs</em>, or with <code>sgb approve</code> / <code>sgb changes</code>. Nothing commits unless a step does (e.g. a step with the <code>commit</code> skill).</p>
+        <p><strong>Pick a workflow for a task</strong> with a <code>Workflow: &lt;name&gt;</code> line under its heading in tasks.md, or <code>sgb new "&lt;title&gt;" --workflow &lt;name&gt;</code>.</p>
         <p className="muted small">Select a step or arrow to edit it.</p>
       </div>
     </div>

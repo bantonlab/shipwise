@@ -5,20 +5,30 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { appendLine, frontmatterValue, setFrontmatter, splitFrontmatter, withFrontmatter } from '../engine/frontmatter.js';
-import { approve, newTask, requestChanges, taskPosition } from '../engine/gates.js';
-import { SgbError, insideDir, insideTasks, resolveTask, taskDir, taskRelFor } from '../engine/paths.js';
+import { approve, newTask, requestChanges, taskPosition, taskWorkflowName } from '../engine/gates.js';
+import { SgbError, insideDir, insideTasks, resolveTask, taskDir, taskNumber, taskRelFor } from '../engine/paths.js';
 import { STALE_AFTER, acquireLock, lockPath, readLock } from '../engine/runlock.js';
 import { listTasks, readTrail, taskCost } from '../engine/state.js';
-import { deleteWorkflow, listWorkflows, loadWorkflow, saveWorkflow, taskWorkflowName, validateWorkflow } from '../engine/workflow.js';
-import { PKG, USER, makeRepo } from './helpers.js';
+import { addTaskNote, findTask, formatTasks, parseTasks, tidyTasks } from '../engine/tasks.js';
+import { deleteWorkflow, listWorkflows, loadWorkflow, saveWorkflow, validateWorkflow } from '../engine/workflow.js';
+import { PKG, USER, makeRepo, tasksMd } from './helpers.js';
 
-/** @param {string} root @param {string} name @param {object} [state] @param {string} [workflow] */
-function mkTask(root, name, state, workflow) {
-  newTask(root, name, USER, workflow);
-  const t = resolveTask(root, path.join('sgb-orchestrator', 'tasks', USER, name), name);
-  if (state) fs.writeFileSync(path.join(t.abs, 'state.json'), JSON.stringify(state));
+/**
+ * Add a task with sgb new, and optionally a run state for it.
+ * @param {string} root @param {object} [state] @param {string} [workflow]
+ */
+function mkTask(root, state, workflow) {
+  const { number } = newTask(root, USER, { title: 'demo', workflow });
+  const t = resolveTask(root, taskDir(root, String(number), USER));
+  if (state) {
+    fs.mkdirSync(t.abs, { recursive: true });
+    fs.writeFileSync(path.join(t.abs, 'state.json'), JSON.stringify(state));
+  }
   return t;
 }
+
+/** @param {string} file */
+const read = (file) => fs.readFileSync(file, 'utf8');
 
 const DEFAULT = JSON.parse(fs.readFileSync(path.join(PKG, 'templates', 'workflows', 'default.json'), 'utf8'));
 
@@ -28,7 +38,7 @@ const small = () => ({
   nodes: [
     { id: 'go', type: 'skill', prompt: 'do it' },
     { id: 'check', type: 'command', run: 'true' },
-    { id: 'ok', type: 'gate', file: 'spec.md', key: 'status', approve: 'approved', changes: 'changes_requested' },
+    { id: 'ok', type: 'gate', message: 'check it' },
     { id: 'end', type: 'end' },
   ],
   edges: [
@@ -54,21 +64,31 @@ test('frontmatter: read, set, add a block, append', () => {
   assert.match(fs.readFileSync(f, 'utf8'), /^---\nqa: signed-off\n---\n\nno newline/);
 });
 
-test('paths: names are validated; writes only inside tasks/ and workflows/, symlinks included', () => {
+test('paths: task numbers and run folders are validated; writes only inside tasks/ and workflows/, symlinks included', () => {
   const root = makeRepo();
-  assert.throws(() => taskDir(root, 'Bad_Name'), /lowercase letters/);
-  assert.throws(() => taskDir(root, 'archive'), /reserved/);
-  for (const [u, t] of [['..', 'x'], ['u/v', 'x'], ['u', '..'], ['u', 'skills']]) assert.throws(() => taskRelFor(u, t), SgbError);
+  for (const ref of ['3', 'task-3', 'Task 3', '#3', 'TASK3']) assert.equal(taskNumber(ref), 3, ref);
+  for (const ref of ['0', 'x', '3a', '../3', '']) assert.throws(() => taskNumber(ref), /give a task number/, ref);
+  assert.equal(taskDir(root, '7', USER), `sgb-orchestrator/tasks/${USER}/runs/task-7`);
+  assert.throws(() => taskDir(root, 'sgb-orchestrator/config.json'), /not a task run folder/);
+  for (const [u, t] of [['..', 'task-1'], ['u/v', 'task-1'], ['u', '..'], ['u', 'archive'], ['u', 'task-0'], ['u', 'task-1/..']]) assert.throws(() => taskRelFor(u, t), SgbError);
   assert.throws(() => insideTasks(root, 'README.md'), /outside sgb-orchestrator\/tasks/);
   assert.throws(() => insideTasks(root, 'sgb-orchestrator/tasks/../config.json'), /outside/);
   assert.throws(() => insideDir(root, 'workflows', 'sgb-orchestrator/config.json'), /outside sgb-orchestrator\/workflows/);
-  const t = mkTask(root, 'demo');
-  const outside = path.join(root, 'victim.md');
-  fs.writeFileSync(outside, '---\nstatus: draft\n---\n');
-  fs.rmSync(path.join(t.abs, 'spec.md'));
-  fs.symlinkSync(outside, path.join(t.abs, 'spec.md'));
+  // a symlinked run folder can't be written through
+  const t = mkTask(root);
+  const victim = fs.mkdtempSync(path.join(os.tmpdir(), 'sgb-victim-'));
+  fs.mkdirSync(path.dirname(t.abs), { recursive: true });
+  fs.symlinkSync(victim, t.abs);
+  fs.writeFileSync(path.join(victim, 'state.json'), JSON.stringify({ workflow: 'default', node: 'human_review', waiting_kind: 'gate' }));
   assert.throws(() => approve(t), /symlink/);
-  assert.equal(fs.readFileSync(outside, 'utf8'), '---\nstatus: draft\n---\n');
+  assert.deepEqual(fs.readdirSync(victim), ['state.json']);
+  // and neither is a symlinked tasks.md
+  const outside = path.join(root, 'victim.md');
+  fs.writeFileSync(outside, '## Task 9: x\n');
+  fs.rmSync(tasksMd(root));
+  fs.symlinkSync(outside, tasksMd(root));
+  assert.throws(() => addTaskNote(root, USER, 9, 'hi'), /symlink/);
+  assert.equal(read(outside), '## Task 9: x\n');
   const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'sgb-elsewhere-'));
   fs.symlinkSync(elsewhere, path.join(root, 'sgb-orchestrator', 'workflows'));
   assert.throws(() => saveWorkflow(root, 'x', small()), /symlink/);
@@ -95,8 +115,7 @@ test('workflow: validation catches the mistakes the editor must block', () => {
   assert.match(errs((w) => { w.edges[0].on = 'approved'; }), /"approved" isn't an outcome of a skill step/);
   assert.match(errs((w) => { w.edges.push({ from: 'go', to: 'end', on: 'pass' }); }), /two "pass" arrows/);
   assert.match(errs((w) => { delete w.edges[2].max; }), /loop through .* has no limit/);
-  assert.match(errs((w) => { w.nodes[2].file = '../../etc/passwd'; }), /inside the task folder/);
-  assert.match(errs((w) => { delete w.nodes[2].key; }), /a gate needs a file/);
+  assert.match(errs((w) => { w.nodes[2].file = '../../etc/passwd'; }), /inside the task's run folder/);
   assert.match(errs((w) => { w.nodes[1].run = ' '; }), /give the command/);
   assert.match(errs((w) => { w.nodes[0] = { id: 'go', type: 'skill' }; }), /pick a skill or write a prompt/);
   assert.match(errs((w) => { w.nodes.push({ id: 'go', type: 'end' }); }), /two steps have the id "go"/);
@@ -104,6 +123,27 @@ test('workflow: validation catches the mistakes the editor must block', () => {
   assert.match(errs((w) => { w.nodes.push({ id: 'lonely', type: 'skill', prompt: 'x' }); }), /lonely has no arrows out/);
   // a loop through a gate is bounded by the person at the gate
   assert.equal(errs(() => {}), '');
+  // decisions: steps decide and depend on named ones only
+  assert.match(errs((w) => { w.nodes[0].when = 'risky'; }), /runs when "risky", which isn't one of the workflow's decisions/);
+  assert.match(errs((w) => { w.decisions = { risky: 'x' }; w.nodes[1].decides = ['risky']; }), /only Skill steps can make decisions/);
+  assert.match(errs((w) => { w.decisions = { risky: '' }; }), /decision "risky": say when it applies/);
+  assert.match(errs((w) => { w.decisions = { 'Not OK': 'x' }; }), /names use lowercase letters/);
+  assert.match(errs((w) => { w.decisions = { risky: 'x' }; w.nodes[3].when = 'risky'; }), /End step can't depend on a decision/);
+  const dw = small();
+  dw.decisions = { risky: 'touches payments' };
+  dw.nodes[2].when = 'risky';
+  assert.deepEqual(validateWorkflow(dw).errors, []);
+  assert.match(validateWorkflow(dw).warnings.join(), /no step decides "risky"/);
+  dw.nodes[0].decides = ['risky'];
+  assert.deepEqual(validateWorkflow(dw), { errors: [], warnings: [] });
+  // skills: names, patterns and paths inside the repo
+  assert.match(errs((w) => { w.nodes[0].skills = ['../outside/x.md']; }), /must be a path inside the repo/);
+  const sk = small();
+  sk.nodes[0].skills = ['review-*', 'build', 'docs/review/', 'nope-*'];
+  const warn = validateWorkflow(sk, { skills: ['build', 'review-core'], root: makeRepo() }).warnings.join('\n');
+  assert.match(warn, /"docs\/review\/" doesn't exist/);
+  assert.match(warn, /skill "nope-\*" isn't in/);
+  assert.doesNotMatch(warn, /review-\*|"build"/);
   const w = small();
   w.nodes.push({ id: 'orphan', type: 'end' });
   assert.match(validateWorkflow(w).warnings.join(), /orphan can't be reached/);
@@ -118,7 +158,9 @@ test('workflow: list, load (with the built-in default), save with layout, delete
   assert.deepEqual(listWorkflows(root), ['default']);
   const d = loadWorkflow(root, 'default');
   assert.equal(d.builtin, true);
-  assert.ok(d.layout.spec, 'the built-in default has a layout');
+  assert.ok(d.layout.triage, 'the built-in default has a layout');
+  assert.equal(d.workflow.start, 'triage', 'the default starts at Triage: starting the run is the go-ahead');
+  assert.ok(d.workflow.nodes.every((/** @type {any} */ n) => !n.skills?.includes('commit')), 'the default never commits');
   saveWorkflow(root, 'quick', small(), { go: { x: 10.4, y: 20.6 }, ghost: { x: 1, y: 1 } });
   assert.deepEqual(listWorkflows(root), ['default', 'quick']);
   const q = loadWorkflow(root, 'quick');
@@ -136,50 +178,109 @@ test('workflow: list, load (with the built-in default), save with layout, delete
   assert.deepEqual(listWorkflows(root), ['default']);
 });
 
-test('tasks: new --workflow records it in spec.md; unknown workflows are refused', () => {
-  const root = makeRepo();
-  saveWorkflow(root, 'quick', small());
-  const t = mkTask(root, 'a', undefined, 'quick');
-  assert.equal(taskWorkflowName(t.abs), 'quick');
-  assert.equal(frontmatterValue(fs.readFileSync(path.join(t.abs, 'spec.md'), 'utf8'), 'workflow'), 'quick');
-  assert.equal(taskWorkflowName(mkTask(root, 'b').abs), 'default');
-  assert.throws(() => newTask(root, 'c', USER, 'nope'), /no workflow "nope"/);
-  assert.throws(() => newTask(root, 'a', USER), /already exists/);
+test('tasks file: parse and format round-trip; headings with and without numbers', () => {
+  const text = '# Tasks\n\n<!-- note -->\n\n## Task 3: Three\n- [ ] a\n### Phase 1\n- [x] b\n\n## Task: new one\n\n## Task 1 - one\n## Tasks summary\n';
+  const list = parseTasks(text);
+  assert.equal(list.preamble, '# Tasks\n\n<!-- note -->');
+  assert.deepEqual(list.sections.map((s) => [s.number, s.title]), [[3, 'Three'], [null, 'new one'], [1, 'one']]);
+  assert.match(list.sections[2].text, /## Tasks summary$/, '"## Tasks" is not a task heading');
+  assert.equal(formatTasks(list), '# Tasks\n\n<!-- note -->\n\n## Task 3: Three\n- [ ] a\n### Phase 1\n- [x] b\n\n## Task: new one\n\n## Task 1 - one\n## Tasks summary\n');
 });
 
-test('gates: approve and request changes where a run waits', () => {
+test('tasks: sgb new adds at the top, newest first, with the next number and an optional workflow', () => {
   const root = makeRepo();
-  // before the first run, a task waits at its start gate
-  const t = mkTask(root, 'g');
-  assert.equal(taskPosition(t).waiting, 'gate');
-  assert.deepEqual(approve(t).lines, [`${t.rel}/spec.md: status: approved`]);
+  saveWorkflow(root, 'quick', small());
+  assert.equal(newTask(root, USER, { title: 'first' }).number, 1);
+  const r = newTask(root, USER, { title: 'second', workflow: 'quick' });
+  assert.equal(r.number, 2);
+  assert.match(r.lines.join('\n'), /Added Task 2 to sgb-orchestrator\/tasks\/test-user\/tasks\.md/);
+  assert.equal(read(tasksMd(root)), '# Tasks\n\n## Task 2: second\n\nWorkflow: quick\n\n- [ ]\n\n## Task 1: first\n\n- [ ]\n');
+  const t2 = resolveTask(root, taskDir(root, '2', USER));
+  assert.equal(taskWorkflowName(t2), 'quick');
+  assert.equal(taskWorkflowName(resolveTask(root, taskDir(root, '1', USER))), 'default');
+  assert.throws(() => newTask(root, USER, { workflow: 'nope' }), /no workflow "nope"/);
+  assert.doesNotMatch(read(tasksMd(root)), /^---|qa:/m, 'no frontmatter in tasks.md');
+});
+
+test('tasks: past the newest 3, tasks move to the top of the archive, which rolls over when full', () => {
+  const root = makeRepo();
+  const cfg = path.join(root, 'sgb-orchestrator', 'config.json');
+  fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(read(cfg)), tasks: { keep: 3, archive_size: 2 } }));
+  for (const title of ['one', 'two', 'three']) newTask(root, USER, { title });
+  const archive = (/** @type {number} */ n) => path.join(root, `sgb-orchestrator/tasks/${USER}/archive/${n}-archive.md`);
+  assert.ok(!fs.existsSync(archive(1)));
+  assert.deepEqual(newTask(root, USER, { title: 'four' }).lines.at(-1), 'Archived: Task 1');
+  assert.deepEqual(parseTasks(read(tasksMd(root))).sections.map((s) => s.number), [4, 3, 2]);
+  assert.deepEqual(parseTasks(read(archive(1))).sections.map((s) => s.number), [1]);
+  assert.match(read(archive(1)), /^# Tasks archive 1\n/);
+
+  // typed straight into tasks.md: two new tasks at the top, one without a number
+  fs.writeFileSync(tasksMd(root), read(tasksMd(root)).replace('## Task 4', '## Task: six\n- [ ] typed\n\n## Task 5: five\n\n## Task 4'));
+  assert.deepEqual(tidyTasks(root, USER), { numbered: [6], archived: [2, 3] });
+  assert.deepEqual(parseTasks(read(tasksMd(root))).sections.map((s) => [s.number, s.title]), [[6, 'six'], [5, 'five'], [4, 'four']]);
+  // archive 1 was full after Task 2, so Task 3 starts archive 2; both read newest first
+  assert.deepEqual(parseTasks(read(archive(1))).sections.map((s) => s.number), [2, 1]);
+  assert.deepEqual(parseTasks(read(archive(2))).sections.map((s) => s.number), [3]);
+  assert.deepEqual(tidyTasks(root, USER), { numbered: [], archived: [] });
+  assert.equal(newTask(root, USER).number, 7, 'numbers continue past archived tasks');
+
+  // an archived task is still found, and notes still land under it
+  assert.equal(findTask(root, USER, 2)?.archived, true);
+  addTaskNote(root, USER, 2, 'from a gate');
+  assert.match(/** @type {any} */ (findTask(root, USER, 2)).text, /- \[ \] from a gate$/);
+});
+
+test('tasks: notes go at the end of the task, replacing an empty placeholder checkbox', () => {
+  const root = makeRepo();
+  newTask(root, USER, { title: 'a' });
+  newTask(root, USER, { title: 'b' });
+  addTaskNote(root, USER, 1, 'first note');
+  addTaskNote(root, USER, 1, 'second note');
+  assert.equal(read(tasksMd(root)), '# Tasks\n\n## Task 2: b\n\n- [ ]\n\n## Task 1: a\n\n- [ ] first note\n- [ ] second note\n');
+  assert.throws(() => addTaskNote(root, USER, 9, 'x'), /Task 9 isn't in/);
+});
+
+test('gates: approve and request changes where a run waits; decisions stay out of markdown', () => {
+  const root = makeRepo();
+  const decision = (/** @type {import('../engine/paths.js').Task} */ t) => JSON.parse(read(path.join(t.abs, 'raw/decision.json')));
+  // before the first run, a task is at Triage, which doesn't wait on anyone
+  const t = mkTask(root);
+  assert.equal(taskPosition(t).nodeId, 'triage');
   assert.equal(taskPosition(t).waiting, null);
-  assert.throws(() => approve(t), /isn't waiting on you/);
-  // the spec gate takes approval only
-  const t2 = mkTask(root, 'g2');
-  assert.throws(() => requestChanges(t2, 'x'), /only takes approval/);
-  assert.throws(() => requestChanges(t2, ''), /give a note/);
+  assert.throws(() => approve(t), /Task 1 isn't waiting on you/);
 
-  // a gate with a changes value: the note becomes a task
-  const q = mkTask(root, 'q', { workflow: 'default', node: 'qa', waiting_on: 'QA', waiting_kind: 'gate' });
-  requestChanges(q, 'Save stays enabled');
-  const tasks = fs.readFileSync(path.join(q.abs, 'tasks.md'), 'utf8');
-  assert.match(tasks, /^qa: changes_requested$/m);
-  assert.match(tasks, /- \[ \] Save stays enabled\n$/);
+  // your review has a changes arrow: the note becomes a checkbox under the task
+  const q = mkTask(root, { workflow: 'default', node: 'human_review', waiting_on: 'review', waiting_kind: 'gate' });
+  assert.equal(taskPosition(q).canChange, true);
+  assert.throws(() => requestChanges(q, ''), /give a note/);
+  assert.match(requestChanges(q, 'Save stays enabled').lines[0], /Changes requested at Your review; the note is a task under Task 2/);
+  assert.deepEqual([decision(q).node, decision(q).outcome, decision(q).note], ['human_review', 'changes', 'Save stays enabled']);
+  assert.match(/** @type {any} */ (findTask(root, USER, 2)).text, /- \[ \] Save stays enabled$/);
+  assert.equal(taskPosition(q).waiting, null, 'decided; the engine takes it from here');
+  assert.throws(() => approve(q), /isn't waiting/);
+  assert.doesNotMatch(read(tasksMd(root)), /qa:|changes_requested/);
 
-  // stuck after an outcome with no arrow: decisions go to runs/decision.json
-  const s = mkTask(root, 's', { workflow: 'default', node: 'build', waiting_on: 'blocked', waiting_kind: 'stuck', waiting_outcome: 'fail' });
+  // a gate without a changes arrow takes approval only
+  saveWorkflow(root, 'quick', { ...small(), edges: small().edges.filter((/** @type {any} */ e) => e.on !== 'changes') });
+  const o = mkTask(root, { workflow: 'quick', node: 'ok', waiting_on: 'check it', waiting_kind: 'gate' });
+  assert.throws(() => requestChanges(o, 'x'), /only takes approval/);
+  assert.deepEqual(approve(o).lines, ['Task 3, ok: approved.']);
+  assert.equal(decision(o).outcome, 'approved');
+
+  // stuck after an outcome with no arrow
+  const s = mkTask(root, { workflow: 'default', node: 'build', waiting_on: 'blocked', waiting_kind: 'stuck', waiting_outcome: 'fail' });
   assert.equal(taskPosition(s).waiting, 'stuck');
-  approve(s);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(s.abs, 'runs/decision.json'), 'utf8')).outcome, 'pass');
   requestChanges(s, 'try the other API');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(s.abs, 'runs/decision.json'), 'utf8')).outcome, 'retry');
-  assert.match(fs.readFileSync(path.join(s.abs, 'tasks.md'), 'utf8'), /- \[ \] try the other API\n$/);
+  assert.deepEqual([decision(s).node, decision(s).outcome], ['build', 'retry']);
+  assert.match(/** @type {any} */ (findTask(root, USER, 4)).text, /- \[ \] try the other API$/);
+  fs.rmSync(path.join(s.abs, 'raw/decision.json'));
+  approve(s);
+  assert.equal(decision(s).outcome, 'pass');
 });
 
 test('run lock: one holder; dead pids and silent heartbeats are stale', () => {
   const root = makeRepo();
-  const t = mkTask(root, 'l');
+  const t = mkTask(root);
   const lock = acquireLock(t.abs, 'test');
   assert.equal(readLock(t.abs)?.by, 'test');
   assert.throws(() => acquireLock(t.abs, 'other'), /already running/);
@@ -197,16 +298,19 @@ test('run lock: one holder; dead pids and silent heartbeats are stale', () => {
 
 test('state: costs, task listing with workflow and step, trail from factory.log', () => {
   const root = makeRepo();
-  const t = mkTask(root, 'c', { workflow: 'default', node: 'qa', waiting_on: 'QA', waiting_kind: 'gate' });
-  fs.mkdirSync(path.join(t.abs, 'runs'));
-  fs.writeFileSync(path.join(t.abs, 'runs', '20260101-120000-1-2-plan.json'), JSON.stringify({ total_cost_usd: 0.105 }));
-  fs.writeFileSync(path.join(t.abs, 'runs', '20260101-120100-1-3-build.json'), JSON.stringify({ total_cost_usd: 0.2 }));
+  const t = mkTask(root, { workflow: 'default', node: 'human_review', waiting_on: 'review', waiting_kind: 'gate' });
+  newTask(root, USER, { title: 'not started' });
+  fs.mkdirSync(path.join(t.abs, 'raw'));
+  fs.writeFileSync(path.join(t.abs, 'raw', '20260101-120000-1-2-plan.json'), JSON.stringify({ total_cost_usd: 0.105 }));
+  fs.writeFileSync(path.join(t.abs, 'raw', '20260101-120100-1-3-build.json'), JSON.stringify({ total_cost_usd: 0.2 }));
   assert.equal(taskCost(t.abs), 0.31);
-  const [row] = listTasks(root, { user: USER });
-  assert.deepEqual([row.task, row.workflow, row.stage, row.waiting_kind], ['c', 'default', 'qa', 'gate']);
+  const rows = listTasks(root, { user: USER });
+  assert.deepEqual(rows.map((r) => [r.task, r.title, r.workflow, r.stage, r.waiting_kind]), [
+    ['task-2', 'not started', 'default', 'not started', null],
+    ['task-1', 'demo', 'default', 'human_review', 'gate'],
+  ]);
   fs.writeFileSync(path.join(t.abs, 'factory.log'), [
-    '2026-01-01 12:00:00 run: workflow default at spec',
-    '2026-01-01 12:00:01 -> plan',
+    '2026-01-01 12:00:00 run: workflow default at plan',
     '2026-01-01 12:00:02 step: Plan',
     'claude stderr line',
     '2026-01-01 12:00:03 -> build',
@@ -214,9 +318,9 @@ test('state: costs, task listing with workflow and step, trail from factory.log'
     '2026-01-01 12:05:01 -> review',
   ].join('\n'));
   const trail = readTrail(t.abs);
-  assert.deepEqual(trail.visited, ['spec', 'plan', 'build', 'review']);
-  assert.deepEqual(trail.taken, ['spec->plan', 'plan->build', 'build->review']);
-  assert.equal(trail.log.length, 7);
+  assert.deepEqual(trail.visited, ['plan', 'build', 'review']);
+  assert.deepEqual(trail.taken, ['plan->build', 'build->review']);
+  assert.equal(trail.log.length, 6);
 });
 
 test('init: creates the user folder from templates/tasks/Username and copies starter skills, keeping existing ones', async () => {
@@ -224,7 +328,11 @@ test('init: creates the user folder from templates/tasks/Username and copies sta
   const root = makeRepo({ bare: true });
   let r = sgb(root, ['init', '--docker']);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(fs.readFileSync(path.join(root, `sgb-orchestrator/tasks/${USER}/README.md`), 'utf8'), fs.readFileSync(path.join(PKG, 'templates/tasks/Username/README.md'), 'utf8'), 'the user folder comes from templates/tasks/Username');
+  for (const f of ['README.md', 'tasks.md', 'specs/README.md']) {
+    assert.equal(read(path.join(root, `sgb-orchestrator/tasks/${USER}`, f)), read(path.join(PKG, 'templates/tasks/Username', f)), `${f} comes from templates/tasks/Username`);
+  }
+  assert.deepEqual(parseTasks(read(tasksMd(root))).sections, [], 'a new tasks.md has no tasks yet');
+  assert.match(read(path.join(root, '.gitignore')), /^sgb-orchestrator\/tasks\/\*\/runs\/\*\/raw\/$/m);
   const plan = path.join(root, '.claude/skills/plan/SKILL.md');
   assert.equal(fs.readFileSync(plan, 'utf8'), fs.readFileSync(path.join(PKG, 'templates/skills/plan/SKILL.md'), 'utf8'));
   assert.match(r.stdout, /\.claude\/skills\/plan\/ \(starter\)/);
@@ -235,7 +343,8 @@ test('init: creates the user folder from templates/tasks/Username and copies sta
     assert.ok(text.split('\n').length <= 25, `${s} stays short`);
   }
   // every skill the engine and the default workflow call ships as a starter
-  for (const s of ['plan', 'retro', 'adjudicate', 'review-core']) assert.ok(starters.includes(s), s);
+  const skillsUsed = new Set(DEFAULT.nodes.flatMap((/** @type {any} */ n) => n.skills ?? []));
+  for (const s of [...skillsUsed, 'commit']) assert.ok(starters.includes(s), s);
   fs.writeFileSync(plan, '---\nname: plan\n---\nours\n');
   r = sgb(root, ['init', '--docker']);
   assert.equal(r.status, 0, r.stderr);

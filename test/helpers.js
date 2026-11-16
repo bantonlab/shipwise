@@ -42,7 +42,7 @@ export function makeRepo(opts = {}) {
   fs.mkdirSync(path.join(root, 'sgb-orchestrator', 'tasks', USER), { recursive: true });
   fs.writeFileSync(path.join(root, 'sgb-orchestrator', 'config.json'), `${JSON.stringify(cfg, null, 2)}\n`);
   fs.writeFileSync(path.join(root, 'sgb-orchestrator', 'tasks', USER, '.gitkeep'), '');
-  fs.writeFileSync(path.join(root, '.gitignore'), '# sgb-orchestrator\nsgb-orchestrator/local/\nsgb-orchestrator/tasks/*/*/runs/\n');
+  fs.writeFileSync(path.join(root, '.gitignore'), '# sgb-orchestrator\nsgb-orchestrator/local/\nsgb-orchestrator/tasks/*/runs/*/raw/\n');
   fs.writeFileSync(path.join(root, 'CLAUDE.md'), '# Project\n\n## Suggestions\n');
   git(root, ['add', '-A']);
   git(root, ['commit', '-q', '-m', 'init']);
@@ -67,14 +67,14 @@ export function sgb(root, args, cli = path.join(PKG, 'engine', 'sgb.js')) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-/** Every file under dir (relative path → content), skipping .git and runs/. @param {string} dir */
+/** Every file under dir (relative path → content), skipping .git and raw/. @param {string} dir */
 export function snapshot(dir) {
   /** @type {Record<string, string>} */
   const out = {};
   /** @param {string} d */
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      if (e.name === '.git' || e.name === 'runs') continue;
+      if (e.name === '.git' || e.name === 'raw') continue;
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
       else out[path.relative(dir, p)] = fs.readFileSync(p, 'utf8');
@@ -84,9 +84,14 @@ export function snapshot(dir) {
   return out;
 }
 
-/** @param {string} root @param {string} task */
-export function taskPath(root, task, user = USER) {
-  return path.join(root, 'sgb-orchestrator', 'tasks', user, task);
+/** A task's run folder. @param {string} root @param {number} n */
+export function taskPath(root, n, user = USER) {
+  return path.join(root, 'sgb-orchestrator', 'tasks', user, 'runs', `task-${n}`);
+}
+
+/** The user's tasks.md. @param {string} root */
+export function tasksMd(root, user = USER) {
+  return path.join(root, 'sgb-orchestrator', 'tasks', user, 'tasks.md');
 }
 
 /**

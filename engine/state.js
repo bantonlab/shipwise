@@ -1,25 +1,24 @@
 // @ts-check
 /**
- * Reading a task's state: state.json, cost from runs/*.json, and the status line `sgb status` prints.
- * Only the engine writes state.json.
+ * Reading a task's run: state.json, cost from raw/*.json, and the status line `sgb status` prints.
+ * All of it lives in the task's run folder, runs/task-<N>/. Only the engine writes state.json.
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { readFrontmatter } from './frontmatter.js';
-import { listTaskDirs } from './paths.js';
+import { listTaskDirs, listUsers, runRel } from './paths.js';
 import { readLock } from './runlock.js';
-import { taskWorkflowName } from './workflow.js';
+import { findTask, listTasksFile, sectionResult, sectionWorkflow } from './tasks.js';
 
 /**
  * @typedef {{
  *   workflow?: string, node?: string, waiting_on?: string | null, waiting_kind?: 'gate' | 'stuck' | null,
- *   waiting_outcome?: string | null, counts?: Record<string, number>, cycle?: number,
- *   flags?: Record<string, boolean>, last_bundles?: string[], base_sha?: string, review_base?: string,
- *   last_log?: string | null, last_review?: string | null, builder_session?: string | null
+ *   waiting_outcome?: string | null, counts?: Record<string, number>,
+ *   flags?: Record<string, boolean>, base_sha?: string, feedback?: { from: string, text: string } | null,
+ *   last_log?: string | null, builder_session?: string | null
  * }} State
  */
 
-/** @param {string} dir absolute task folder @returns {State | null} */
+/** @param {string} dir absolute run folder @returns {State | null} */
 export function readState(dir) {
   try {
     // List the folder first. Through Docker Desktop's shared folders, a file the host replaced
@@ -36,19 +35,14 @@ export function readState(dir) {
   }
 }
 
-/** The step `sgb status` shows. @param {string} dir @param {State | null} s */
-export function stageLabel(dir, s) {
-  return s?.node ?? (readFrontmatter(path.join(dir, 'spec.md'), 'status') === 'approved' ? 'ready to run' : 'spec draft');
-}
-
 /**
- * One entry per raw claude run in runs/: label, start time and cost.
+ * One entry per raw claude run in raw/: label, start time and cost.
  * File names are `<YYYYmmdd-HHMMSS>-<pid>-<rand>-<label>.json` (see ask() in factory.sh).
  * @param {string} dir
  * @returns {{ file: string, label: string, time: string, cost: number }[]}
  */
 export function readRuns(dir) {
-  const runs = path.join(dir, 'runs');
+  const runs = path.join(dir, 'raw');
   if (!fs.existsSync(runs)) return [];
   const out = [];
   for (const f of fs.readdirSync(runs).sort()) {
@@ -60,7 +54,7 @@ export function readRuns(dir) {
     } catch {
       /* a run still writing, or a failed run: no cost yet */
     }
-    out.push({ file: `runs/${f}`, label: m?.[3] ?? f.replace(/\.json$/, ''), time: m ? m[1] + m[2] : '', cost });
+    out.push({ file: `raw/${f}`, label: m?.[3] ?? f.replace(/\.json$/, ''), time: m ? m[1] + m[2] : '', cost });
   }
   return out;
 }
@@ -70,7 +64,7 @@ export function taskCost(dir) {
   return Math.round(readRuns(dir).reduce((a, r) => a + r.cost, 0) * 100) / 100;
 }
 
-/** Newest modification time of any file in the task folder, as epoch ms. @param {string} dir */
+/** Newest modification time of any file in the run folder, as epoch ms (0 before the first run). @param {string} dir */
 export function lastActivity(dir) {
   let newest = 0;
   /** @param {string} d */
@@ -90,32 +84,48 @@ export function lastActivity(dir) {
 }
 
 /**
- * Summaries of the tasks `sgb status` lists.
+ * Summaries of the tasks `sgb status` and the dashboard list: every task in tasks.md, plus every
+ * task with a run folder (an archived task can still be running). Newest first.
  * @param {string} root @param {{ user?: string, all?: boolean }} [opts]
  */
 export function listTasks(root, opts = {}) {
-  return listTaskDirs(root, opts).map((t) => {
-    const s = readState(t.abs);
-    return {
-      user: t.user,
-      task: t.task,
-      rel: t.rel,
-      stage: stageLabel(t.abs, s),
-      workflow: s?.workflow ?? taskWorkflowName(t.abs),
-      node: s?.node ?? null,
-      waiting_on: s?.waiting_on ?? null,
-      waiting_kind: s?.waiting_kind ?? null,
-      cost: taskCost(t.abs),
-      lastActivity: lastActivity(t.abs),
-      running: readLock(t.abs),
-    };
-  });
+  const runs = listTaskDirs(root, opts);
+  const out = [];
+  for (const user of listUsers(root, opts)) {
+    const listed = listTasksFile(root, user).filter((t) => t.number);
+    const numbers = new Set([...listed.map((t) => /** @type {number} */ (t.number)), ...runs.filter((r) => r.user === user).map((r) => r.number)]);
+    for (const n of [...numbers].sort((a, b) => b - a)) {
+      const rel = runRel(user, n);
+      const abs = path.join(root, rel);
+      const s = readState(abs);
+      const found = listed.find((t) => t.number === n) ?? findTask(root, user, n);
+      out.push({
+        user,
+        task: `task-${n}`,
+        number: n,
+        title: found?.title ?? '',
+        archived: !listed.some((t) => t.number === n),
+        rel,
+        // a finished run deletes its folder and leaves a Result line under the task
+        stage: s?.node ?? (sectionResult(found?.text ?? '') ? 'done' : 'not started'),
+        result: sectionResult(found?.text ?? ''),
+        workflow: s?.workflow ?? sectionWorkflow(found?.text ?? ''),
+        node: s?.node ?? null,
+        waiting_on: s?.waiting_on ?? null,
+        waiting_kind: s?.waiting_kind ?? null,
+        cost: taskCost(abs),
+        lastActivity: lastActivity(abs),
+        running: readLock(abs),
+      });
+    }
+  }
+  return out;
 }
 
 /**
- * A run's path through its workflow, from factory.log: steps visited, arrows taken
- * ("from->to"), and the most recent log lines.
- * @param {string} dir absolute task folder @param {number} [tail] how many log lines to return
+ * A run's path through its workflow, from factory.log: steps visited, steps skipped (a
+ * decision they depend on wasn't made), arrows taken ("from->to"), and the most recent log lines.
+ * @param {string} dir absolute run folder @param {number} [tail] how many log lines to return
  */
 export function readTrail(dir, tail = 300) {
   let text = '';
@@ -126,6 +136,7 @@ export function readTrail(dir, tail = 300) {
   }
   const visited = new Set();
   const taken = new Set();
+  const skipped = new Set();
   /** @type {{ at: string, text: string }[]} */
   const lines = [];
   let prev = '';
@@ -140,6 +151,8 @@ export function readTrail(dir, tail = 300) {
       visited.add(prev);
       continue;
     }
+    const skip = msg.match(/^skip: (\S+)/);
+    if (skip) skipped.add(skip[1]);
     const adv = msg.match(/^-> (\S+)$/);
     if (adv) {
       if (prev) taken.add(`${prev}->${adv[1]}`);
@@ -147,5 +160,5 @@ export function readTrail(dir, tail = 300) {
       prev = adv[1];
     }
   }
-  return { visited: [...visited], taken: [...taken], log: lines.slice(-tail) };
+  return { visited: [...visited], taken: [...taken], skipped: [...skipped], log: lines.slice(-tail) };
 }

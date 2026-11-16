@@ -6,13 +6,13 @@ reviews the whole diff before committing. Your first message gives you the packa
 directory, the installing user and the branches.
 
 Read every file in `<package>/setup/reference/` before Phase 2. They define the pipeline,
-the review bundles, the stage skills, how to write skills, and how to change CLAUDE.md.
+the review skills, the stage skills, how to write skills, and how to change CLAUDE.md.
 
 ## What setup must achieve
 
 1. **The pipeline works.** That means `sgb-orchestrator/config.json` matches this repo, the
-   shared skills exist in `.claude/skills/`, and CLAUDE.md has the sections from
-   `claude-md.md`.
+   shared skills exist in `.claude/skills/`, the default workflow's review step lists the
+   review skills this repo has, and CLAUDE.md has the sections from `claude-md.md`.
 2. **The repo's existing agent process still works.** Every rule, guide, task list,
    command, agent, hook and convention the repo had still applies and is still
    reachable. It may just live somewhere new. A request someone made of an agent
@@ -90,28 +90,32 @@ or a single rule. Give every unit exactly one destination:
 | Repo-wide rules, working style, communication preferences | CLAUDE.md (or the canonical file), kept close to their original wording |
 | Deployment and runtime facts | CLAUDE.md "Deployment context" |
 | Building rules for one area (UI, database, tests) | Stay in CLAUDE.md or move to a nested CLAUDE.md. The matching review skill points to them (rule 5). |
-| Review-only checklists, PR templates, CONTRIBUTING checks | Seed the matching review bundle skills. Link to the source doc. |
+| Review-only checklists, PR templates, CONTRIBUTING checks | Seed the matching review skills. Link to the source doc. |
 | Knowledge or feature guides | `.claude/skills/<name>/SKILL.md` with a `description` saying when to use it, so Claude loads it automatically. Keep the body intact. Or leave them in place if the user prefers; either way, update the references. |
-| Existing Claude skills, commands, agents, workflows | Keep them. Note which pipeline stage or bundle could use each one, and reference it from that skill. |
-| A general backlog or task list (e.g. `tasks/0-tasks.md`) | `sgb-orchestrator/tasks/<user>/`, keeping its file name |
-| Specs and plans | `sgb-orchestrator/tasks/<user>/<slug>/spec.md`, plus `tasks.md` from the template. Add `status: draft` unless the spec is clearly approved. Finished or archived ones go to `sgb-orchestrator/tasks/<user>/archive/`. |
+| Existing Claude skills, commands, agents, workflows | Keep them. Note which workflow step could use each one, and add it to that step's `skills` or reference it from that step's skill. |
+| A general backlog or task list (e.g. `tasks/0-tasks.md`) | `sgb-orchestrator/tasks/<user>/tasks.md`: one `## Task N: title` section per task, newest first, with `- [ ]` checkboxes (see the template). Open tasks stay in tasks.md; finished ones go to the top of `archive/1-archive.md`, newest first |
+| Specs and plans | `sgb-orchestrator/tasks/<user>/specs/`: one file per spec, or a folder of files for a bigger feature. Each open spec gets a task in tasks.md that links it (`Spec: specs/<slug>.md`). Drop approval frontmatter such as `status:`; starting a run is the approval |
 | Analysis, research and deferred notes kept next to tasks | Same user folder, keeping the subfolder names |
 | Rules about how tasks are tracked | Keep the rule and change its path to the per-user pattern, worded so it works for every user: "`sgb-orchestrator/tasks/<your git user name>/…`" |
-| Existing suggestion or feedback rules | Keep the repo's wording and merge it with the sgb Suggestions section, so there's only one such section |
-| Process steps the team already follows (for example e2e tests before merge, design review for UI) | `config.json` (test command, bundles) or a note in the plan for a workflow gate |
+| Existing suggestion or feedback rules | Keep the repo's wording in CLAUDE.md. If the user also wants the optional sgb Suggestions section, merge the two into one |
+| Process steps the team already follows (for example e2e tests before merge, design review for UI, a commit message format) | `config.json` (test command), a review skill, the `commit` skill, or a note in the plan for a workflow step or gate |
 | Anything that fits nowhere | `docs/agents/<topic>.md`, linked from CLAUDE.md. Never drop it. |
 
 Also plan:
 
-- **Review bundles.** Map the repo's real directories to bundle path globs. Remove
-  bundles with no surface in this repo, and add optional ones that the repo does have.
-- **Generated skills.** The review and stage skills from `review-bundles.md` and
-  `stage-skills.md`, written with the rules in `skill-writing.md`. `init` copies starter
+- **Review skills and the review step.** Keep a review skill for each area the repo has,
+  with a Scope line naming its real directories. Remove the ones with no surface here, and
+  add optional ones it does have. Plan the default workflow's Review step `skills` list to
+  match (see `review-skills.md`).
+- **Generated skills.** The review and stage skills from `review-skills.md` and
+  `stage-skills.md` (including triage and commit), written with the rules in
+  `skill-writing.md`. `init` copies starter
   skills from the package's `templates/skills/` into `.claude/skills/` (a skill the repo
   already had is left alone): tailor each starter to this repo (fill in its "This repo"
   lines and remove its starter note) instead of writing it from scratch. If a skill with
   the same name already exists, merge into it rather than overwriting.
-- **The tool allowlist** in `config.json`, using the repo's real commands.
+- **The tool allowlists** in `config.json` (`tools.builder`, `tools.reviewer`), using the
+  repo's real commands.
 
 Write the plan to `sgb-orchestrator/setup/migration-plan.md` with these parts:
 
@@ -148,12 +152,16 @@ Work in this order:
 2. Move files. Use `git mv` for tracked files, so history follows them.
 3. Update every reference to a moved path.
 4. Edit CLAUDE.md, and the canonical file if that's different, following
-   `claude-md.md`: Deployment context, Factory (use the `sgb` commands), Suggestions
-   (merged), and Maintaining this file.
-5. Write `sgb-orchestrator/config.json`: bundles and paths, test command, tool allowlists,
-   main branch.
+   `claude-md.md`: Deployment context, Factory (use the `sgb` commands), and Maintaining
+   this file. Add the optional Suggestions section only if the user wants it.
+5. Write `sgb-orchestrator/config.json`: main branch, test command, tool allowlists,
+   models, limits and task archiving. It has no other settings.
 6. Generate the shared skills in `.claude/skills/`.
-7. Migrate tasks and specs into the user folder(s).
+7. If the review skills differ from the default list, copy the package's
+   `templates/workflows/default.json` and `default.layout.json` to
+   `sgb-orchestrator/workflows/` and set the Review step's `skills` to the review skills
+   this repo has. Check it with `sgb workflows`.
+8. Migrate tasks and specs into the user folder(s).
 
 ## Phase 5: Verify
 
@@ -167,15 +175,17 @@ Work in this order:
    the largest pieces of content went. Then tell the user the next steps:
    - Review the diff, then commit.
    - Delete `sgb-orchestrator/setup/originals/` when satisfied. Git history keeps it.
-   - Start a first task with `sgb-orchestrator/sgb new <task>`.
+   - Add a first task at the top of `sgb-orchestrator/tasks/<user>/tasks.md` (or
+     `sgb-orchestrator/sgb new "<title>"`), then `sgb-orchestrator/sgb run <N>`.
 
 ## Rerunning (`sgb setup`)
 
 When sgb-orchestrator is already installed, look for drift:
 
-- directories that no bundle's paths cover
+- directories that no review skill's Scope covers
 - new instruction or guide files
 - skills that reference paths which no longer exist
+- workflow steps that list skills which no longer exist (`sgb doctor` reports these)
 - CLAUDE.md sections that have grown past the guidance in `claude-md.md`
 
 Propose updates the same way, with a plan and one round of questions, and the same rules

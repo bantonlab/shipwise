@@ -33,14 +33,31 @@
 The engine stayed in bash rather than becoming the planned JS engine. That keeps Docker
 mode's host dependencies to Docker, bash, git, jq and Claude Code.
 
+## Steps, feedback and decisions (shipped)
+
+- **Steps with skills.** A workflow is Skill, Command, Gate and End steps joined by arrows.
+  A Skill step lists its skills (names, patterns like `review-*`, or instruction files) and
+  can be read-only and point at the change set. A review is one such step; the Review step
+  type is gone.
+- **Feedback between steps.** Every step replies `{outcome, feedback}` (one schema,
+  `step.json`), and the feedback goes to the next step's prompt: review problems to the
+  fix step, test output to the test fixer, a person's note to the step after the gate.
+- **Agent decisions.** A workflow names its decisions; a step with `decides` sets them, and
+  a step with `when` runs only if one is true. The default workflow starts with Triage, so
+  a simple task runs end to end and a run stops for a person only when a step flagged it.
+- **No automatic commits.** Checkpoints and `review_base` are gone; a workflow can add a
+  Commit step with the `commit` skill.
+- **Result line and cleanup.** The Result step writes `Result: …` under the task, and the
+  End step deletes the run folder.
+- **Removed:** review bundles and path routing, the model router, the adjudicator, parallel
+  reviewers and severities, the suggestion loop (retro, learn gate, `suggestions.md`) and
+  most of config.json.
+
 ## Next
 
 - **Per-user workflows and skills** in `tasks/<user>/workflows/` and `tasks/<user>/skills/`.
   The engine looks up a skill in the user's folder first, then the shared one.
-- **Pack workflows.** An imported pack's `workflow.md` becomes a workflow file you can run,
-  merge or fork in the editor.
-- **More step types:** notify (Slack or email when a run waits), and branch on a condition
-  (a file, a flag, a frontmatter value).
+- **More step types:** notify (Slack or email when a run waits).
 - **Run mode extras:** send a message back to a step's session (Ask with
   `--fork-session`, or Instruct the builder at a gate), and open the session in Claude Code.
 - **Start runs from the dashboard.** Today runs start in a terminal (`sgb run`). In Docker
@@ -48,18 +65,10 @@ mode's host dependencies to Docker, bash, git, jq and Claude Code.
 - **`sgb packs build`** rebuilds imported tools on a teammate's machine from `pack.json`.
   It shows the commands first and asks for confirmation.
 
-### Capturing suggestions from interactive sessions
-
-During pipeline runs, suggestions arrive in JSON replies. In normal Claude Code sessions
-they only appear in chat text. A `Stop` hook, which setup installs with the user's
-approval, scans the last reply for `Suggestion of addition to …` lines and appends them to
-`sgb-orchestrator/tasks/<user>/suggestions.md`. So corrections you make in everyday work
-can be decided at the learn gate too.
-
 ## v0.3: remote access (`sgb tunnel`)
 
 `sgb tunnel` publishes the running dashboard through Cloudflare (`cloudflared`), so you
-can approve gates and accept suggestions from your phone.
+can approve gates from your phone.
 
 The dashboard can edit files and start Claude runs, so it must never be reachable
 without authentication:
@@ -72,8 +81,8 @@ without authentication:
 Rules for both modes:
 
 - The dashboard still binds to `127.0.0.1`, and the tunnel only forwards to it.
-- **Remote sessions are read-only by default.** `--allow-actions` enables approvals,
-  accepting suggestions and starting runs. Each of those actions asks you to confirm
+- **Remote sessions are read-only by default.** `--allow-actions` enables approvals and
+  starting runs. Each of those actions asks you to confirm
   again.
 - Every remote action is written to `events.jsonl` with the session that made it.
 - The tunnel shuts down after a configurable idle time (60 minutes by default) and when
@@ -83,6 +92,6 @@ Rules for both modes:
 
 - Publish to npm: `npx sgb-orchestrator init`, with the `sgb` wrapper pinned to a version.
 - A Claude Code plugin as a second way in (`/sgb init`).
-- PR triggers: run the review stage in CI on PR open, and post the verdict as a comment.
-- Skill evals: branches with deliberately planted bugs, run against the bundles after
+- PR triggers: run a review step in CI on PR open, and post its feedback as a comment.
+- Skill evals: branches with deliberately planted bugs, run against the review skills after
   each skill change, with catch-rate tracking.

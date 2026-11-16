@@ -1,6 +1,6 @@
 ---
 name: review-data
-description: Review staged schema, migration and query changes for safety, indexes, integrity and privacy.
+description: Review schema, migration and query changes for safety, indexes, integrity and privacy.
 ---
 
 Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.

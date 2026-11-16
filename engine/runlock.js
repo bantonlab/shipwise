@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * One engine run per task at a time. The lock is `<task>/runs/run.lock`: inside the task folder,
- * but in runs/, which is gitignored, so the engine's `git add -A` checkpoints never commit it.
+ * One engine run per task at a time. The lock is `runs/task-<N>/raw/run.lock`: inside the task's
+ * run folder, but in raw/, which is gitignored, so the engine's `git add -A` checkpoints never commit it.
  *
  * The holder rewrites `heartbeat` (epoch seconds) every few seconds. A lock whose heartbeat is
  * older than STALE_AFTER seconds is stale. That works across machines and containers, where
@@ -20,9 +20,9 @@ export const STALE_AFTER = 30;
 
 /** @typedef {{ pid: number, by: string, started: string, host: string, heartbeat?: number }} LockInfo */
 
-/** @param {string} dir absolute task folder */
+/** @param {string} dir absolute run folder */
 export function lockPath(dir) {
-  return path.join(dir, 'runs', 'run.lock');
+  return path.join(dir, 'raw', 'run.lock');
 }
 
 /** @param {number} pid */
@@ -77,7 +77,7 @@ export function acquireLock(dir, by) {
         try {
           fs.writeFileSync(file, body());
         } catch {
-          /* task folder removed */
+          /* run folder removed */
         }
       }, HEARTBEAT_EVERY * 1000);
       beat.unref();
@@ -95,7 +95,7 @@ export function acquireLock(dir, by) {
     } catch (e) {
       if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e;
       const held = readLock(dir);
-      if (held) throw new SgbError(`${path.basename(dir)} is already running (pid ${held.pid}, started by ${held.by} at ${held.started})`, 409);
+      if (held) throw new SgbError(`${path.basename(dir).replace('task-', 'Task ')} is already running (pid ${held.pid}, started by ${held.by} at ${held.started})`, 409);
     }
   }
   throw new SgbError(`could not take the run lock at ${file}`, 409);

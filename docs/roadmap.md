@@ -53,6 +53,31 @@ mode's host dependencies to Docker, bash, git, jq and Claude Code.
   reviewers and severities, the suggestion loop (retro, learn gate, `suggestions.md`) and
   most of config.json.
 
+## Workflow engine: outcomes, outputs, parallel and nested workflows (shipped)
+
+- **Custom outcomes.** Skill and Command steps name their own `outcomes` (the model picks
+  one; a command writes `outcome=<name>` to `$SGB_OUTPUT`), commands map exit codes with
+  `exits`, gates offer `choices` (`sgb choose N <choice>`, or a dashboard button), and a step
+  with `when` can route its `skipped` outcome.
+- **Command outputs.** Commands get `SGB_*` environment variables and write `key=value`
+  lines to `$SGB_OUTPUT`: their outcome, their decisions, and named outputs that later
+  steps read as `{out.<step>.<key>}`. `sendOutput` passes a passing command's output on.
+- **Parallel steps** run fresh Skill steps and Command steps at once and pass their
+  feedback on together. Parallel reviews are back, as a general step type.
+- **Workflow steps** run another workflow inside the run, sharing its state; the inner
+  workflow's End steps return their `outcome`. Reusable loops and imported pack workflows
+  drop into any workflow. Up to 5 deep.
+- **Timeouts and retries** on Skill and Command steps (`retries` on Parallel steps too).
+- **Run inputs.** A workflow's `inputs`, set with `sgb run N --set key=value`, used as
+  `{input.<name>}` and in a step's `model`; an input named after a decision makes it up
+  front.
+- **New placeholders:** `{decided}`, `{input.<name>}`, `{out.<step>}`, `{out.<step>.<key>}`.
+- **Task history as context.** Every Skill step is told it can look at earlier tasks
+  when it thinks related work was done before, and the Result step writes the reasons (decisions, review findings, what a
+  person asked for) under the task, so the task list is the repo's memory of what was done
+  and why.
+- **state.json** gains `stack`, `inputs` and `outputs`; arrow counts are per workflow.
+
 ## Next
 
 - **Per-user workflows and skills** in `tasks/<user>/workflows/` and `tasks/<user>/skills/`.

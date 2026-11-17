@@ -10,6 +10,7 @@
  *   flags.json        decisions to report, e.g. {"human_review": true} (others are false)
  *   block-once        if present, the next editing step reports blocked (then it's removed)
  *   review-fail-once  if present, the next review finds a problem (then it's removed)
+ *   next-outcome      an outcome name: the next step that offers it replies with it (then it's removed)
  *   prompts.log       every prompt, separated by "=====" lines
  */
 import fs from 'node:fs';
@@ -44,8 +45,8 @@ if (!(schema.required ?? []).includes('outcome')) {
 function editTask(m, fn) {
   const [, n, file] = m;
   const lines = fs.readFileSync(file, 'utf8').split('\n');
-  const start = lines.findIndex((l) => new RegExp(`^## Task ${n}\\b`).test(l));
-  let end = lines.findIndex((l, i) => i > start && /^## Task\b/.test(l));
+  const start = lines.findIndex((l) => new RegExp(`^## task(\\s+|\\s*-\\s*)${n}\\b`, 'i').test(l));
+  let end = lines.findIndex((l, i) => i > start && /^## (task|next)\b/i.test(l));
   if (end < 0) end = lines.length;
   fs.writeFileSync(file, [...lines.slice(0, start), ...fn(lines.slice(start, end)), ...lines.slice(end)].join('\n'));
 }
@@ -60,7 +61,7 @@ if (/Implement every unchecked item in Task (\d+) in (\S+\.md)/.test(prompt)) {
   const prev = fs.existsSync(src) ? fs.readFileSync(src, 'utf8') : '';
   fs.mkdirSync('src', { recursive: true });
   fs.writeFileSync(src, `${prev}export const step${prev.split('\n').length} = true;\n`);
-} else if (/add a line starting "Result: "/.test(prompt)) {
+} else if (/a line starting "Result: "/.test(prompt)) {
   editTask(/** @type {RegExpMatchArray} */ (prompt.match(/heading of Task (\d+) in (\S+\.md)/)), (sec) => [
     sec[0], 'Result: fake: built the widgets table and list, because the task asked for them.', ...sec.slice(1).filter((l) => !/^Result:/.test(l)),
   ]);
@@ -71,7 +72,13 @@ if (schema.properties?.flags) {
   out.flags = Object.fromEntries(schema.properties.flags.required.map((/** @type {string} */ d) => [d, want[d] === true]));
 }
 
-if (readOnly && /must change before the work goes further/.test(prompt) && once('review-fail-once')) {
+const nextOutcome = ctl && path.join(ctl, 'next-outcome');
+const offered = schema.properties?.outcome?.enum ?? [];
+if (nextOutcome && fs.existsSync(nextOutcome) && offered.includes(fs.readFileSync(nextOutcome, 'utf8').trim())) {
+  out.outcome = fs.readFileSync(nextOutcome, 'utf8').trim();
+  out.feedback = `fake: chose ${out.outcome}`;
+  fs.rmSync(nextOutcome);
+} else if (readOnly && /must change before the work goes further/.test(prompt) && once('review-fail-once')) {
   Object.assign(out, { outcome: 'fail', feedback: 'src/feature.js:1 the export name says nothing; rename it to widgetsReady.' });
 } else if (!readOnly && once('block-once')) {
   Object.assign(out, { outcome: 'fail', feedback: 'fake: blocked on purpose' });

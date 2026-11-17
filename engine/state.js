@@ -14,6 +14,8 @@ import { findTask, listTasksFile, sectionResult, sectionWorkflow } from './tasks
  *   workflow?: string, node?: string, waiting_on?: string | null, waiting_kind?: 'gate' | 'stuck' | null,
  *   waiting_outcome?: string | null, counts?: Record<string, number>,
  *   flags?: Record<string, boolean>, base_sha?: string, feedback?: { from: string, text: string } | null,
+ *   inputs?: Record<string, string>, outputs?: Record<string, Record<string, string>>,
+ *   stack?: { workflow: string, step: string }[],
  *   last_log?: string | null, builder_session?: string | null
  * }} State
  */
@@ -153,6 +155,8 @@ export function readTrail(dir, tail = 300) {
     }
     const skip = msg.match(/^skip: (\S+)/);
     if (skip) skipped.add(skip[1]);
+    const branch = msg.match(/^branch: (\S+)/); // a step a Parallel step ran
+    if (branch) visited.add(branch[1]);
     const adv = msg.match(/^-> (\S+)$/);
     if (adv) {
       if (prev) taken.add(`${prev}->${adv[1]}`);

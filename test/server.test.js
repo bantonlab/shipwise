@@ -179,6 +179,16 @@ test('run decisions write exactly what the CLI writes', async (t) => {
   await t.test('changes at your review', () => sameAsCli(at(review), ['changes', '1', 'Save stays enabled'], 'changes', { note: 'Save stays enabled' }));
   await t.test('qa issue', () => sameAsCli(at(review), ['qa', 'task-1', 'Broken'], 'changes', { note: '[qa] Broken' }));
   await t.test('approve the spec gate', () => sameAsCli(at({ node: 'spec_review', waiting_on: 'input', waiting_kind: 'gate' }), ['approve', '1'], 'approve'));
+  await t.test('a gate\'s own choice', () => sameAsCli((root) => {
+    const wf = {
+      start: 'ask',
+      nodes: [{ id: 'ask', type: 'gate', title: 'Ship it?', choices: { ship: 'Ship it' } }, { id: 'end', type: 'end' }],
+      edges: [{ from: 'ask', to: 'end', on: 'ship' }, { from: 'ask', to: 'end', on: 'approved' }],
+    };
+    fs.mkdirSync(path.join(root, 'sgb-orchestrator', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'sgb-orchestrator', 'workflows', 'choosy.json'), JSON.stringify(wf));
+    at({ workflow: 'choosy', node: 'ask', waiting_on: 'Ship it?', waiting_kind: 'gate' })(root);
+  }, ['choose', '1', 'ship', 'all good'], 'choose', { choice: 'ship', note: 'all good' }));
   await t.test('continue a stuck step', () => sameAsCli(at({ node: 'build', waiting_on: 'blocked', waiting_kind: 'stuck', waiting_outcome: 'fail' }), ['approve', '1'], 'approve'));
   await t.test('run a stuck step again', () => sameAsCli(at({ node: 'build', waiting_on: 'blocked', waiting_kind: 'stuck', waiting_outcome: 'fail' }), ['changes', '1', 'use the v2 API'], 'changes', { note: 'use the v2 API' }));
 });

@@ -24,9 +24,10 @@ Quick install that users can trust
 
 Release housekeeping
 
-- [ ] Bump the version to 0.2.0 (package.json, image tag).
+- [ ] Release v0.1.0: push main, tag `v0.1.0`, make the GHCR package public.
 - [ ] Re-run the Docker test (`SGB_DOCKER_TEST=1 npm test`) after the `userSlug` "username" fallback change.
 
 ## Task 1
 
 - [ ]
+

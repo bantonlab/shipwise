@@ -9,11 +9,13 @@
  *   sgb import <name|url> [--update]  import another system's skills, tools and workflow
  *   sgb packs                    list imported packs
  *   sgb new ["<title>"] [--workflow <name>]  add "## Task N" at the top of your tasks.md
- *   sgb run [N] [--no-wait]      run or resume Task N (default: the newest) through its workflow; waits at gates
+ *   sgb run [N] [--no-wait] [--set key=value]...  run or resume Task N (default: the newest) through
+ *                                its workflow; waits at gates. --set gives run inputs ({input.key})
  *   sgb archive                  move tasks past the newest 3 from tasks.md to archive/ (sgb new and run do this too)
  *   sgb status [--all]           list tasks: workflow, current step, what each waits on
  *   sgb approve <N> [--run]      approve where Task N waits (a gate, or a step to continue as passed)
  *   sgb changes <N> "<note>"     request changes where Task N waits (the note becomes a checkbox under it)
+ *   sgb choose <N> <choice> ["<note>"]  pick one of the choices of the gate where Task N waits
  *   sgb qa <N> "<issue>"         request changes with a [qa] issue
  *   sgb workflows                list the workflows and check them
  *   sgb dashboard [--port N] [--no-open]  open the workflow editor and active runs
@@ -27,12 +29,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { EXIT, engineCommand, waitingMessage } from './launch.js';
 import { appendLine } from './frontmatter.js';
-import { addQaIssue, approve, newTask, requestChanges } from './gates.js';
+import { addQaIssue, approve, choose, newTask, requestChanges } from './gates.js';
 import * as paths from './paths.js';
 import { DIR, PKG, SgbError, resolveTask } from './paths.js';
 import { acquireLock, readLock } from './runlock.js';
 import { listTasks } from './state.js';
-import { listTasksFile, tidyTasks } from './tasks.js';
+import { duplicateTasks, listTasksFile, tidyTasks } from './tasks.js';
 import { listSkills, listWorkflows, loadWorkflow, validateWorkflow } from './workflow.js';
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
@@ -97,9 +99,20 @@ function task(root, ref) {
 function tidy(root) {
   const r = attempt(() => tidyTasks(root, userSlug()));
   const list = (/** @type {number[]} */ ns) => ns.sort((a, b) => b - a).map((n) => `Task ${n}`).join(', ');
-  if (r.numbered.length) console.log(`Numbered: ${list(r.numbered)}`);
+  const numbered = r.numbered.filter((n) => n !== r.fromNext);
+  if (numbered.length) console.log(`Numbered: ${list(numbered)}`);
+  if (r.fromNext) console.log(`Task ${r.fromNext}: made from the checkboxes under "## Next"`);
   if (r.archived.length) console.log(`Archived: ${list(r.archived)} (${DIR}/tasks/${userSlug()}/archive/)`);
-  return r;
+  return { ...r, duplicates: warnDuplicates(root) };
+}
+
+/** Say which task numbers are used twice; returns them. @param {string} root */
+function warnDuplicates(root) {
+  const dups = duplicateTasks(root, userSlug());
+  for (const d of dups) {
+    console.error(`! Task ${d.number} is used more than once (${d.files.join(', ')}). Give one of them another number, or remove its number to get the next free one.`);
+  }
+  return dups.map((d) => d.number);
 }
 
 // ── commands ────────────────────────────────────────────────────────────────
@@ -178,7 +191,9 @@ function cmdInit(opts) {
       `  ./${DIR}/sgb doctor     check Docker, bash, git, jq and claude on this machine`,
       addingDocker ? '' : `  ./${DIR}/sgb setup      run the Claude setup agent (uses your local claude)`,
       `  ./${DIR}/sgb up         start the dashboard (workflow editor and active runs)`,
-    ].filter(Boolean).join('\n'));
+      '',
+      firstSteps(user, `./${DIR}/sgb`, 'up'),
+    ].filter((l, i, all) => l || i === 0 || all[i - 1]).join('\n'));
     return;
   }
   console.log('Starting the Claude setup agent. It inventories the repo, proposes a plan, and asks before it changes any of your existing files.\n');
@@ -210,7 +225,36 @@ function wrapperScript() {
 
 /** @param {string} root @param {boolean} first */
 function launchSetup(root, first) {
-  launchAgent(root, 'SETUP.md', `Run the sgb-orchestrator setup for this repository (${first ? 'first install' : 'rerun: sgb-orchestrator is already installed, so re-scan for drift and refresh'}).`);
+  // someone with no tasks yet gets walked through their first one (Phase 6 of SETUP.md)
+  const noTasks = !fs.existsSync(path.join(root, DIR, 'tasks')) || !listTasksFile(root, userSlug()).length;
+  const what = first ? 'first install' : 'rerun: sgb-orchestrator is already installed, so re-scan for drift and refresh';
+  const status = launchAgent(root, 'SETUP.md', `Run the sgb-orchestrator setup for this repository (${what}).${noTasks ? ' The user has no tasks yet: finish with Phase 6, getting them started on their first task.' : ''}`);
+  if (noTasks) console.log(`\n${firstSteps(userSlug(), `./${DIR}/sgb`)}`);
+  process.exit(status);
+}
+
+/**
+ * What to do after installing: review and commit, add a task, (optionally) change the workflow, run.
+ * @param {string} user @param {string} cli how to call sgb @param {string} [dashboard] the command that opens it
+ */
+function firstSteps(user, cli, dashboard = 'dashboard') {
+  const tasks = `${DIR}/tasks/${user}/tasks.md`;
+  return [
+    'Next steps:',
+    '  1. Review the setup diff and commit it.',
+    `  2. Add work in ${tasks}: checkboxes under "## Next" (the next run makes them a task),`,
+    '     or a task section at the top, above the Task 0 sample:',
+    '',
+    '       ## Task: Rate-limit the login form',
+    '       - [ ] Allow 5 attempts per minute per IP',
+    '       - [ ] Show a friendly error when the limit is hit',
+    '',
+    `     (or run: ${cli} new "Rate-limit the login form"). Link a spec in specs/ for bigger work.`,
+    `  3. Optional: change the workflow in the dashboard: ${cli} ${dashboard} (Workflow Setup).`,
+    `  4. On a branch for the work (runs won't start on the main branch): ${cli} run`,
+    `     It runs the newest task and stops for you only when a step flags it: ${cli} approve <N>`,
+    `     or ${cli} changes <N> "<note>". Nothing is committed; a Result line under the task says what was done.`,
+  ].join('\n');
 }
 
 /** @param {string} source @param {{ update?: boolean }} opts */
@@ -221,7 +265,7 @@ function cmdImport(source, opts) {
   const task = opts.update
     ? `Update the imported pack "${source}" from its upstream (see sgb-orchestrator/packs/${source}/pack.json).`
     : `Import "${source}" into this repository as an sgb-orchestrator pack.`;
-  launchAgent(root, 'IMPORT.md', task);
+  process.exit(launchAgent(root, 'IMPORT.md', task));
 }
 
 function cmdPacks() {
@@ -264,13 +308,14 @@ function launchAgent(root, file, task) {
   const r = spawnSync('claude', agentArgs(root, file, task, { pkg: PKG, cli: `node ${PKG}/engine/sgb.js` }), {
     cwd: root, stdio: 'inherit', env: { ...process.env, SGB_HOME: PKG },
   });
-  process.exit(r.status ?? 1);
+  return r.status ?? 1;
 }
 
 /** @param {string} title @param {{ workflow?: string }} opts */
 function cmdNew(title, opts) {
   const root = repoRoot();
   for (const l of attempt(() => newTask(root, userSlug(), { title, workflow: opts.workflow })).lines) console.log(l);
+  warnDuplicates(root);
 }
 
 function cmdArchive() {
@@ -294,19 +339,20 @@ function cmdWorkflows() {
   process.exit(bad ? 1 : 0);
 }
 
-/** @param {string | undefined} ref @param {{ 'no-wait'?: boolean }} [opts] */
+/** @param {string | undefined} ref @param {{ 'no-wait'?: boolean, set?: string[] }} [opts] */
 function cmdRun(ref, opts = {}) {
   if (process.env.SGB_IN_CONTAINER === '1') die(`runs happen on your machine, not in the container: ./${DIR}/sgb run ${ref ?? '<N>'}`);
   const root = repoRoot();
-  tidy(root);
+  const { duplicates } = tidy(root);
   if (!ref) {
-    const top = listTasksFile(root, userSlug())[0];
-    if (!top?.number) die(`no tasks in ${DIR}/tasks/${userSlug()}/tasks.md. Add one at the top ("## Task 1: …"), or run sgb new "<title>"`);
+    const top = listTasksFile(root, userSlug()).find((s) => s.number); // the newest, skipping the Task 0 sample
+    if (!top?.number) die(`no tasks in ${DIR}/tasks/${userSlug()}/tasks.md. Add checkboxes under "## Next", or a "## Task: title" section at the top, or run sgb new "<title>"`);
     ref = String(top.number);
     console.log(`Running Task ${ref}${top.title ? `: ${top.title}` : ''}`);
   }
   const t = task(root, ref);
-  const { command, args, options } = attempt(() => engineCommand(t, { wait: !opts['no-wait'] }));
+  if (duplicates.includes(t.number)) die(`Task ${t.number} is used more than once, so it's unclear which one to run. Renumber one of them first.`);
+  const { command, args, options } = attempt(() => engineCommand(t, { wait: !opts['no-wait'], inputs: opts.set }));
   const lock = attempt(() => acquireLock(t.abs, 'cli'));
   // async, so the lock's heartbeat keeps running; Ctrl-C reaches the engine, which exits, then we do
   const child = spawn(command, args, { ...options, stdio: 'inherit' });
@@ -334,7 +380,8 @@ function cmdStatus(opts) {
     const title = t.title.length > 34 ? `${t.title.slice(0, 33)}…` : t.title;
     console.log(name.padEnd(opts.all ? 32 : 20) + title.padEnd(36) + t.workflow.padEnd(14) + `${running}${t.stage}`.padEnd(18) + (t.waiting_on ? `⏸ ${t.waiting_on}` : ''));
   }
-  if (!tasks.length) console.log(`No tasks yet. Add one at the top of ${DIR}/tasks/${userSlug()}/tasks.md, or run: sgb new "<title>"`);
+  warnDuplicates(root);
+  if (!tasks.length) console.log(`No tasks yet. In ${DIR}/tasks/${userSlug()}/tasks.md, put checkboxes under "## Next" or add a "## Task: title" section at the top, or run: sgb new "<title>"`);
 }
 
 /** @param {string} name @param {{ run?: boolean }} opts */
@@ -350,6 +397,14 @@ function cmdChanges(name, note) {
   if (!note) die('give a note describing the change');
   const t = task(repoRoot(), name);
   for (const l of attempt(() => requestChanges(t, note)).lines) console.log(l);
+}
+
+/** @param {string} name @param {string} choice @param {string} [note] */
+function cmdChoose(name, choice, note) {
+  if (!choice) die('give the choice, e.g. sgb choose 4 ship');
+  const t = task(repoRoot(), name);
+  for (const l of attempt(() => choose(t, choice, note)).lines) console.log(l);
+  if (!readLock(t.abs)) console.log(`Continue with: sgb run ${t.number}`);
 }
 
 /** @param {string} name @param {string} issue */
@@ -409,6 +464,9 @@ function cmdDoctor() {
     for (const cmd of ['claude', 'jq', 'git']) check(hasCommand(cmd), `${cmd} on PATH`);
     const bashMajor = Number(spawnSync('bash', ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout.trim());
     check(bashMajor >= 4, `bash 4+ (found ${bashMajor || 'none'})`);
+    if (!hasCommand('timeout') && !hasCommand('gtimeout')) {
+      console.log('! no timeout command: a step\'s timeout stops the step but not what it started in the background (on macOS: brew install coreutils)');
+    }
   }
 
   const cfgPath = path.join(root, DIR, 'config.json');
@@ -452,9 +510,10 @@ const { values, positionals } = parseArgs({
     force: { type: 'boolean' }, update: { type: 'boolean' }, all: { type: 'boolean' }, run: { type: 'boolean' },
     port: { type: 'string' }, host: { type: 'string' }, 'no-open': { type: 'boolean' }, docker: { type: 'boolean' },
     workflow: { type: 'string' }, 'no-wait': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    set: { type: 'string', multiple: true },
   },
 });
-const [cmd, a, b] = positionals;
+const [cmd, a, b, c] = positionals;
 
 switch (cmd) {
   case 'init': cmdInit(values); break;
@@ -467,6 +526,7 @@ switch (cmd) {
   case 'status': cmdStatus(values); break;
   case 'approve': cmdApprove(a, values); break;
   case 'changes': cmdChanges(a, b); break;
+  case 'choose': cmdChoose(a, b, c); break;
   case 'qa': cmdQa(a, b); break;
   case 'workflows': cmdWorkflows(); break;
   case 'dashboard': cmdDashboard(values); break;

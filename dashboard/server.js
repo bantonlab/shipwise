@@ -21,12 +21,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { approve, requestChanges, taskPosition } from '../engine/gates.js';
+import { approve, choose, requestChanges, taskPosition } from '../engine/gates.js';
 import { DIR, PKG, SgbError, listTaskDirs, listUsers, resolveTask, taskRelFor } from '../engine/paths.js';
 import { readLock } from '../engine/runlock.js';
 import { lastActivity, listTasks, readTrail, taskCost } from '../engine/state.js';
 import { findTask, sectionResult } from '../engine/tasks.js';
-import { STEP_TYPES, deleteWorkflow, listSkills, listWorkflows, loadWorkflow, saveWorkflow, validateWorkflow } from '../engine/workflow.js';
+import { STEP_TYPES, deleteWorkflow, endOutcomes, listSkills, listWorkflows, loadWorkflow, saveWorkflow, validateWorkflow } from '../engine/workflow.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PORT = 4317;
@@ -123,7 +123,11 @@ export async function startServer(opts) {
       waiting: pos.waiting,
       reason: pos.reason ?? (pos.waiting === 'gate' ? step?.message ?? 'Check the work so far and approve it, or request changes.' : null),
       canChange: pos.canChange,
+      choices: pos.waiting === 'gate' ? pos.step?.choices ?? {} : {},
       gate,
+      inputs: pos.state?.inputs ?? {},
+      // the Workflow steps this run is inside, outermost first
+      within: (pos.state?.stack ?? []).map((/** @type {{ workflow: string, step: string }} */ f) => f),
       running: readLock(task.abs),
       visited: trail.visited,
       taken: trail.taken,
@@ -151,6 +155,14 @@ export async function startServer(opts) {
       return {
         stepTypes: Object.fromEntries(Object.entries(STEP_TYPES).map(([k, v]) => [k, { label: v.label, outcomes: v.outcomes }])),
         skills: listSkills(root),
+        // what each workflow's End steps finish with: the outcomes of a Workflow step that runs it
+        workflowEnds: Object.fromEntries(listWorkflows(root).flatMap((name) => {
+          try {
+            return [[name, endOutcomes(loadWorkflow(root, name).workflow)]];
+          } catch {
+            return [];
+          }
+        })),
       };
     }
 
@@ -198,6 +210,10 @@ export async function startServer(opts) {
       const done = (r) => ({ ok: true, lines: r.lines, run: runDetail(task, b) });
       if (d === 'approve') return done(approve(task));
       if (d === 'changes') return done(requestChanges(task, note(body?.note, 'a note describing the change')));
+      if (d === 'choose') {
+        if (typeof body?.choice !== 'string') throw new SgbError('give the choice', 400);
+        return done(choose(task, body.choice, body.note ? note(body.note, 'the note') : undefined));
+      }
       throw new SgbError('not found', 404);
     }
     throw new SgbError('not found', 404);

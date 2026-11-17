@@ -75,6 +75,7 @@ export function isInstalled(root) {
  */
 export function taskNumber(ref) {
   const m = String(ref ?? '').trim().match(/^(?:task[- ]?|#)?([1-9]\d*)$/i);
+  if (/^(?:task[- ]?|#)?0$/i.test(String(ref ?? '').trim())) throw new SgbError('Task 0 is the sample in tasks.md and never runs. Add your own task above it (or under "## Next").');
   if (!m) throw new SgbError(`give a task number, e.g. 3 for "## Task 3" in tasks.md (got "${ref}")`);
   return Number(m[1]);
 }

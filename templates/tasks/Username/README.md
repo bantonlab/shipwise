@@ -13,8 +13,14 @@ runs/task-N/        a run of Task N while it's going: state.json, factory.log, f
                     run finishes; the task's Result line says what was done.
 ```
 
-- **Add a task** by writing it at the top of `tasks.md`, above the others, or with
-  `sgb new "<title>"`. Then start it with `sgb run <N>` (`sgb run` alone runs the newest).
+- **Quickest: put checkboxes under `## Next`** at the top of `tasks.md`, then `sgb run`. They
+  become a new numbered task (titled by the first one, or `## Next: title`), which runs, and
+  `## Next` is left with a bare `- [ ]` for next time (an empty checkbox is ignored).
+- **Or add a task section** at the top, above the others: `## Task: title` (or `## task-12`),
+  with a `- [ ]` checkbox per subtask, or use `sgb new "<title>"`. The number is optional: leave
+  it out and the next free one is added when it runs. Don't reuse a number. Start it with
+  `sgb run <N>` (`sgb run` alone runs the newest).
+- **Task 0 is a sample.** It never runs, and moves to the archive like any other task.
 - **Keep tasks short** and link a spec for anything bigger: `Spec: specs/login-rate-limit.md`.
   Every step of the run reads the specs a task links.
 - **The builder ticks the checkboxes** under the task as it works. When you request changes at a

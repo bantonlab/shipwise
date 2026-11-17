@@ -5,12 +5,17 @@
  *   # Tasks
  *   <!-- anything before the first task stays at the top -->
  *
- *   ## Task 3: Rate-limit the login form     ← newest first
+ *   ## Next                                  ← checkboxes here become a new task on the next run
  *   - [ ] ...
  *
- *   ## Task 2: ...
+ *   ## Task 3: Rate-limit the login form     ← newest first (also "## task-3")
+ *   - [ ] ...
  *
- * New tasks go on top, so the file reads newest first. A task is everything from its
+ *   ## Task 0: Sample task                   ← the template's sample; Task 0 never runs
+ *
+ * New tasks go on top, so the file reads newest first. A heading can carry its own number
+ * (`## Task 7: …`) or leave it out; unnumbered tasks get the next number after the highest
+ * used. A number must be used once across tasks.md and the archive (see duplicateTasks). A task is everything from its
  * `## Task N` heading to the next one. Past the newest `tasks.keep` tasks (config.json, default 3),
  * the oldest move to the top of `archive/<n>-archive.md`, which is newest first too. When an
  * archive file holds `tasks.archive_size` tasks (default 20), the next one starts.
@@ -26,13 +31,19 @@ export const TASKS_FILE = 'tasks.md';
 export const ARCHIVE_DIR = 'archive';
 const DEFAULTS = { keep: 3, archive_size: 20 };
 
-/** `## Task 3: title`, `## Task 3 - title`, `## Task 3`, or `## Task: title` / `## Task` (not numbered yet). */
-const HEADING = /^## Task(?:[ \t]+(\d+))?[ \t]*(?:[:\-–—][ \t]*(.*?))?[ \t]*$/;
+/**
+ * `## Task 3: title`, `## Task 3 - title`, `## Task 3`, `## task-3`, or `## Task: title` /
+ * `## Task` (not numbered yet). "task" in any case.
+ */
+const HEADING = /^## task(?:(?:[ \t]+|[ \t]*-[ \t]*)(\d+))?[ \t]*(?:[:\-–—][ \t]*(.*?))?[ \t]*$/i;
+/** `## Next` or `## Next: title`: checkboxes under it become a new task on the next tidy (sgb run). */
+const NEXT = /^## next[ \t]*(?::[ \t]*(.*?))?[ \t]*$/i;
 const ARCHIVE_FILE = /^(\d+)-archive\.md$/;
 const WORKFLOW_LINE = /^workflow:[ \t]*([a-z0-9][a-z0-9-]*)[ \t]*$/im;
 
 /** @typedef {{ number: number | null, title: string, text: string }} Section  text includes the heading line */
-/** @typedef {{ preamble: string, sections: Section[] }} TaskList */
+/** @typedef {{ title: string, body: string }} Next  the "## Next" section: an optional title and its lines */
+/** @typedef {{ preamble: string, next: Next | null, sections: Section[] }} TaskList */
 /**
  * @typedef {{ number: number, title: string, text: string, file: string, rel: string, archived: boolean }} FoundTask
  *   file is absolute, rel is relative to the repo root
@@ -45,27 +56,36 @@ export function parseTasks(text) {
   const pre = [];
   /** @type {Section[]} */
   const sections = [];
+  /** @type {Next | null} */
+  let next = null;
   /** @type {string[] | null} */
   let cur = null;
   const close = () => {
     if (!cur) return;
-    const m = /** @type {RegExpMatchArray} */ (cur[0].match(HEADING));
-    sections.push({ number: m[1] ? Number(m[1]) : null, title: (m[2] ?? '').trim(), text: cur.join('\n').trimEnd() });
+    const n = cur[0].match(NEXT);
+    if (n) {
+      const body = cur.slice(1).join('\n').trim();
+      next = { title: (n[1] ?? '').trim() || next?.title || '', body: [next?.body, body].filter(Boolean).join('\n') };
+    } else {
+      const m = /** @type {RegExpMatchArray} */ (cur[0].match(HEADING));
+      sections.push({ number: m[1] ? Number(m[1]) : null, title: (m[2] ?? '').trim(), text: cur.join('\n').trimEnd() });
+    }
   };
   for (const line of lines) {
-    if (HEADING.test(line)) {
+    if (HEADING.test(line) || NEXT.test(line)) {
       close();
       cur = [line];
     } else if (cur) cur.push(line);
     else pre.push(line);
   }
   close();
-  return { preamble: pre.join('\n').trimEnd(), sections };
+  return { preamble: pre.join('\n').trimEnd(), next, sections };
 }
 
 /** @param {TaskList} list */
 export function formatTasks(list) {
-  const parts = [list.preamble.trimEnd(), ...list.sections.map((s) => s.text.trimEnd())].filter(Boolean);
+  const next = list.next ? [`## Next${list.next.title ? `: ${list.next.title}` : ''}`, list.next.body].filter(Boolean).join('\n\n') : '';
+  const parts = [list.preamble.trimEnd(), next, ...list.sections.map((s) => s.text.trimEnd())].filter(Boolean);
   return `${parts.join('\n\n')}\n`;
 }
 
@@ -146,6 +166,21 @@ function maxNumber(root, user) {
   return max;
 }
 
+/**
+ * Task numbers used more than once across tasks.md and the archive, with where each is.
+ * @param {string} root @param {string} user @returns {{ number: number, files: string[] }[]}
+ */
+export function duplicateTasks(root, user) {
+  /** @type {Map<number, string[]>} */
+  const seen = new Map();
+  for (const file of [tasksFile(root, user), ...archiveFiles(root, user).map((a) => a.file)]) {
+    for (const s of readList(file).sections) {
+      if (s.number) seen.set(s.number, [...(seen.get(s.number) ?? []), path.relative(root, file)]);
+    }
+  }
+  return [...seen].filter(([, files]) => files.length > 1).map(([number, files]) => ({ number, files })).sort((a, b) => b.number - a.number);
+}
+
 /** The task's `Result:` line (what was done and why), written when its run finished. @param {string} text */
 export function sectionResult(text) {
   return text.match(/^Result:[ \t]*(.+)$/m)?.[1].trim() ?? null;
@@ -195,22 +230,36 @@ export function addTaskNote(root, user, n, line) {
 }
 
 /**
- * Number new `## Task` headings, then move every task past the newest `keep` to the top of the
- * archive, oldest last, starting a new archive file when the current one is full.
+ * Turn what's under `## Next` into a new task at the top, number new `## Task` headings, then
+ * move every task past the newest `keep` to the top of the archive, oldest last, starting a new
+ * archive file when the current one is full.
  * @param {string} root @param {string} user
- * @returns {{ numbered: number[], archived: number[] }}
+ * @returns {{ numbered: number[], archived: number[], fromNext: number | null }}
  */
 export function tidyTasks(root, user) {
   const file = tasksFile(root, user);
-  if (!fs.existsSync(file)) return { numbered: [], archived: [] };
+  if (!fs.existsSync(file)) return { numbered: [], archived: [], fromNext: null };
   const { keep, archive_size } = tasksConfig(root);
   const list = readList(file);
+  /** @type {Section | null} */
+  let fromNext = null;
+  // the text of each line under `## Next`, without its bullet or checkbox; a bare `- [ ]` (the
+  // template's ready-to-type placeholder) has none, so it never becomes a task on its own
+  const items = (list.next?.body ?? '').split('\n').map((l) => l.replace(/^\s*[-*]\s*(\[[ xX]\]\s*)?/, '').trim()).filter(Boolean);
+  if (list.next && items.length) {
+    // titled by `## Next: title`, else by its first item
+    const first = items[0];
+    const title = list.next.title || (first.length > 60 ? `${first.slice(0, 57).trimEnd()}…` : first);
+    fromNext = { number: null, title, text: `${heading(0, title)}\n\n${list.next.body}` };
+    list.sections.unshift(fromNext);
+    list.next = { title: '', body: '- [ ]' };
+  }
   /** @type {number[]} */
   const numbered = [];
   let next = maxNumber(root, user);
   // oldest (bottom) first, so numbers grow toward the top
   for (const s of [...list.sections].reverse()) {
-    if (s.number) continue;
+    if (s.number !== null) continue;
     s.number = ++next;
     const lines = s.text.split('\n');
     lines[0] = heading(s.number, s.title);
@@ -218,7 +267,7 @@ export function tidyTasks(root, user) {
     numbered.push(s.number);
   }
   const moving = list.sections.splice(keep);
-  if (!numbered.length && !moving.length) return { numbered, archived: [] };
+  if (!numbered.length && !moving.length) return { numbered, archived: [], fromNext: null };
 
   const files = archiveFiles(root, user);
   let cur = files.at(-1) ?? { n: 1, file: path.join(root, userRel(user), ARCHIVE_DIR, '1-archive.md') };
@@ -236,5 +285,5 @@ export function tidyTasks(root, user) {
   // archive first: if writing tasks.md failed, a task would be in both places, never in neither
   if (moving.length) writeList(root, cur.file, arch);
   writeList(root, file, list);
-  return { numbered, archived: moving.map((s) => /** @type {number} */ (s.number)) };
+  return { numbered, archived: moving.map((s) => /** @type {number} */ (s.number)), fromNext: fromNext?.number ?? null };
 }

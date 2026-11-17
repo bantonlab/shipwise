@@ -22,15 +22,20 @@ sgb-orchestrator/
 
 Shared skills live in `.claude/skills/`. The pipeline's rules are in CLAUDE.md.
 
+The task lists are the repo's memory: each finished task has a `Result:` line under its
+heading saying what was done and why, with the reasons behind it. Workflow steps can look
+there when they think related work was done before, and so can you.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `sgb new "<title>"` | Add a task at the top of your tasks.md (or write it there yourself) |
-| `sgb run [N]` | Run or resume Task N (default: the newest). It waits for you only at the gates the task needs. |
+| `sgb run [N] [--set key=value]` | Run or resume Task N (default: the newest), optionally with run inputs. It waits for you only at the gates the task needs. |
 | `sgb status [--all]` | Your tasks (or everyone's) and what each is waiting on |
 | `sgb approve <N> [--run]` | Approve where Task N waits, for example your review |
 | `sgb changes <N> "<note>"` | Request changes; the note becomes a checkbox under the task |
+| `sgb choose <N> <choice> ["<note>"]` | Pick one of the choices of the gate where Task N waits |
 | `sgb qa <N> "<issue>"` | Add a QA issue |
 | `sgb archive` | Move tasks past the newest 3 to archive/ (new and run do this too) |
 | `sgb setup` | Rerun the setup agent after the repo changes |

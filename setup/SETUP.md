@@ -172,11 +172,37 @@ Work in this order:
    archive or the plan.
 3. **Doctor.** Run `node <package>/engine/sgb.js doctor` and fix any failures.
 4. **Report.** Summarise `git status`: what was created, moved and edited, and where
-   the largest pieces of content went. Then tell the user the next steps:
-   - Review the diff, then commit.
-   - Delete `sgb-orchestrator/setup/originals/` when satisfied. Git history keeps it.
-   - Add a first task at the top of `sgb-orchestrator/tasks/<user>/tasks.md` (or
-     `sgb-orchestrator/sgb new "<title>"`), then `sgb-orchestrator/sgb run <N>`.
+   the largest pieces of content went. Tell the user to review the diff and commit it
+   themselves, and to delete `sgb-orchestrator/setup/originals/` when satisfied (git
+   history keeps it).
+
+## Phase 6: Get the user started (when they have no tasks)
+
+When your first message says the user has no tasks yet (always true on a first install),
+walk them through their first task before you finish. Keep each
+part to a few lines; don't start a run, and don't commit.
+
+1. **Their task file.** Show the path, `sgb-orchestrator/tasks/<user>/tasks.md`. The quickest
+   way in: checkboxes under `## Next`, which the next `sgb run` turns into a task and runs.
+   Otherwise a task looks like this (Task 0 in the file is a sample that never runs): a `## Task: <title>` heading at the top of the file (newest first; the number
+   is optional: added when it runs, or they can write their own, e.g. for a few ideas at once), `- [ ]` checkboxes for what to do, and optionally
+   `Spec: specs/<file>.md` for bigger work or `Workflow: <name>` for another workflow.
+   Explain that this file is how they give the orchestrator work, and that finished tasks
+   keep a `Result:` line saying what was done and why.
+2. **Write the first task with them.** Ask what they'd like done first. Write it at the top
+   of their tasks.md (above the sample) as a task with a short title and a checkbox per subtask; for
+   anything big, write a spec in `specs/` and link it. Show them what you wrote and adjust
+   it if they ask. If they'd rather do it later, show an example task instead.
+3. **The workflow.** In three or four lines: the default runs Triage, then Build, a fresh
+   Review with fixes, Tests with fixes, and a Result line; it plans, reviews architecture
+   or stops for them only when Triage or a review flags it, and it never commits. To change
+   it: `sgb-orchestrator/sgb dashboard` (Workflow Setup), which saves
+   `sgb-orchestrator/workflows/<name>.json`.
+4. **Running it.** After committing the setup, check out a branch for the work (runs refuse
+   to start on the main branch), then `sgb-orchestrator/sgb run` (the newest task) or
+   `sgb run <N>`. If it stops for them: `sgb approve <N>`, `sgb changes <N> "<note>"`, or
+   the step in the dashboard's Active Runs. The changes are left uncommitted for them to
+   review and commit.
 
 ## Rerunning (`sgb setup`)
 

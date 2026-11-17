@@ -1,7 +1,7 @@
 {
   "name": "sgb-orchestrator",
   "version": "0.1.0",
-  "description": "Spec-Gated Build (SGB): a spec-to-PR pipeline for Claude Code: plan, build, fresh-context bundled reviews, tests, human gates, and a suggestion loop that improves CLAUDE.md and skills.",
+  "description": "Runs the tasks in your repo's task list through workflows of Claude Code steps (skills, commands, fresh-context reviews, parallel steps and human gates) that you edit in a local dashboard.",
   "type": "module",
   "bin": {
     "sgb": "engine/sgb.js"

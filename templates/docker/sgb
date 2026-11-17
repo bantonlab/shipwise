@@ -9,7 +9,8 @@
 #   ./sgb-orchestrator/sgb down             stop the dashboard
 #   ./sgb-orchestrator/sgb open             open the dashboard again
 #   ./sgb-orchestrator/sgb logs             follow the dashboard's logs
-#   ./sgb-orchestrator/sgb run [N] [--no-wait]  run Task N here (default: the newest); it waits at gates for your decision
+#   ./sgb-orchestrator/sgb run [N] [--no-wait] [--set key=value]...
+#                                           run Task N here (default: the newest); it waits at gates for your decision
 #   ./sgb-orchestrator/sgb setup | import   start the setup or import agent with your claude
 #   ./sgb-orchestrator/sgb doctor           check this machine and the install
 #   ./sgb-orchestrator/sgb <anything else>  the sgb CLI, in the container (new, status, approve …)
@@ -131,9 +132,10 @@ end_run() {
   RUN_BEAT='' RUN_LOCK=''
 }
 
-# run_task <run dir> [--no-wait]: run the engine for one task while holding its run lock
-run_task() {
-  local dir=$1 rel lock started code=0
+# run_task <run dir> <--no-wait or ""> [engine args]: run the engine for one task while holding its run lock
+run_task() { # DIR WAIT [ENGINE_ARGS...]
+  local dir=$1 wait=$2 rel lock started code=0
+  shift 2
   rel=${dir#"$ROOT"/}
   lock="$dir/raw/run.lock"
   mkdir -p "$dir/raw"
@@ -152,7 +154,7 @@ run_task() {
       lock_body $$ cli "$started" > "$lock.tmp" && mv "$lock.tmp" "$lock"
     done ) &
   RUN_BEAT=$!
-  (cd "$ROOT" && bash "$PKG/engine/factory.sh" "$rel" ${2:+"$2"}) || code=$?
+  (cd "$ROOT" && bash "$PKG/engine/factory.sh" "$rel" ${wait:+"$wait"} "$@") || code=$?
   end_run
   trap - INT TERM
   return "$code"
@@ -170,9 +172,17 @@ task_number() { # "3", "task-3", "Task 3" or "#3" → 3; nothing → the newest 
   printf '%s' "$n"
 }
 
-cmd_run() { # [N] [--no-wait]
-  local ref='' wait='' a
-  for a in "$@"; do if [ "$a" = --no-wait ]; then wait=--no-wait; else ref=$a; fi; done
+cmd_run() { # [N] [--no-wait] [--set key=value]...
+  local ref='' wait='' sets=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --no-wait) wait=--no-wait ;;
+      --set) [ $# -ge 2 ] || die "--set needs key=value"; sets+=(--set "$2"); shift ;;
+      --set=*) sets+=(--set "${1#--set=}") ;;
+      *) ref=$1 ;;
+    esac
+    shift
+  done
   host_tools; need_docker; export_env; ensure_image; PKG=$(pkg_dir)
   # number new tasks and archive old ones, as sgb run does
   { in_container archive || exit 1; } | { grep -v '^Nothing to archive' || true; }
@@ -180,7 +190,7 @@ cmd_run() { # [N] [--no-wait]
   n=$(task_number "$ref") || exit 1
   [ -n "$ref" ] || printf 'Running Task %s\n' "$n"
   dir="$ROOT/$DIR/tasks/$(user_slug)/runs/task-$n"
-  run_task "$dir" "$wait" || code=$?
+  run_task "$dir" "$wait" ${sets[@]+"${sets[@]}"} || code=$?
   if [ "$code" = 10 ]; then
     printf '\nWaiting on you. Decide with ./%s/sgb approve %s or ./%s/sgb changes %s "<note>" (or in the dashboard), then ./%s/sgb run %s\n' "$DIR" "$n" "$DIR" "$n" "$DIR" "$n"
   fi

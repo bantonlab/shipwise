@@ -90,6 +90,12 @@ function RunView({ user, task }) {
         <div>
           <h1>Task {run.number}{run.title && `: ${run.title}`}</h1>
           <span className="muted">{user} · {run.tasksFile ?? 'not in tasks.md'} · workflow <a href={`#/setup/${encodeURIComponent(run.workflow)}`}>{run.workflow}</a> · {money(run.cost)} · {ago(run.lastActivity)}</span>
+          {run.within?.length > 0 && (
+            <div className="within small" title="The Workflow steps this run is inside; the diagram shows the inner workflow">
+              <span className="muted">Inside: </span>
+              {run.within.map((f, i) => <Frame key={i} frame={f} />)}
+            </div>
+          )}
         </div>
         {run.running ? <Chip tone="blue"><span className="spinner" aria-hidden /> running ({run.running.by})</Chip>
           : run.done ? <Chip tone="green"><Icon name="check" size={12} /> done</Chip>
@@ -144,13 +150,26 @@ function RunDiagram({ wf, layout, run, onWaitingClick }) {
   );
 }
 
-/** What the agent decided for this run, and what the last step passed on. */
+/** One Workflow step the run is inside: its workflow › its title. */
+function Frame({ frame }) {
+  const { data } = useResource(`/api/workflows/${encodeURIComponent(frame.workflow)}`, { live: false });
+  const step = data?.workflow.nodes.find((n) => n.id === frame.step);
+  return (
+    <span className="frame">
+      <a href={`#/setup/${encodeURIComponent(frame.workflow)}`}>{frame.workflow}</a> › {step?.title || frame.step}
+    </span>
+  );
+}
+
+/** The run's inputs, what the agent decided, and what the last step passed on. */
 function RunNotes({ run }) {
   const decided = Object.entries(run.flags ?? {}).filter(([, v]) => v).map(([k]) => k);
-  if (!decided.length && !run.feedback) return null;
+  const inputs = Object.entries(run.inputs ?? {});
+  if (!decided.length && !inputs.length && !run.feedback) return null;
   return (
-    <div className="card pad-m">
-      {decided.length > 0 && <p className="small"><span className="muted">Decided: </span>{decided.map((d) => <Chip key={d} tone="amber">{d}</Chip>)}</p>}
+    <div className="card pad-m notes">
+      {inputs.length > 0 && <p className="small chip-list"><span className="muted">Inputs: </span>{inputs.map(([k, v]) => <Chip key={k}><code>{k}={String(v)}</code></Chip>)}</p>}
+      {decided.length > 0 && <p className="small chip-list"><span className="muted">Decided: </span>{decided.map((d) => <Chip key={d} tone="amber">{d}</Chip>)}</p>}
       {run.feedback && (
         <>
           <p className="muted small">Feedback from {run.feedback.from}</p>
@@ -181,18 +200,24 @@ function StepNow({ run, step }) {
 function Decision({ run, base, step }) {
   const [mode, setMode] = useState(null);
   const [note, setNote] = useState('');
-  const [state, setState] = useState({ busy: false, error: null, lines: null });
-  const act = async (kind) => {
-    setState({ busy: true, error: null, lines: null });
+  const [choiceNote, setChoiceNote] = useState('');
+  // busy: what's being sent ('approve', 'changes', or a choice's name)
+  const [state, setState] = useState({ busy: null, error: null, lines: null });
+  const send = async (busy, path, body) => {
+    setState({ busy, error: null, lines: null });
     try {
-      const r = await post(`${base}/${kind}`, kind === 'changes' ? { note } : {});
-      setState({ busy: false, error: null, lines: r.lines });
+      const r = await post(`${base}/${path}`, body);
+      setState({ busy: null, error: null, lines: r.lines });
       setMode(null);
       setNote('');
+      setChoiceNote('');
     } catch (error) {
-      setState({ busy: false, error, lines: null });
+      setState({ busy: null, error, lines: null });
     }
   };
+  const act = (kind) => send(kind, kind, kind === 'changes' ? { note } : {});
+  const choose = (choice) => send(`choice:${choice}`, 'choose', { choice, ...(choiceNote.trim() ? { note: choiceNote } : {}) });
+  const choices = Object.entries(run.choices ?? {});
   const stuck = run.waiting === 'stuck';
   return (
     <div className={`card decision ${stuck ? 'is-stuck' : ''}`}>
@@ -203,8 +228,14 @@ function Decision({ run, base, step }) {
       <p className="reason">{run.reason}</p>
       {run.gate && <Doc text={run.gate.text} />}
       {state.lines && <pre className="result-lines">{state.lines.join('\n')}</pre>}
+      {choices.length > 0 && !mode && (
+        <input className="choice-note" value={choiceNote} onChange={(e) => setChoiceNote(e.target.value)} placeholder="Note with your choice (optional)" aria-label="Note with your choice" />
+      )}
       <div className="row">
-        <Button tone="primary" icon="check" busy={state.busy && mode !== 'changes'} onClick={() => act('approve')}>{stuck ? 'Continue as passed' : 'Approve'}</Button>
+        <Button tone="primary" icon="check" busy={state.busy === 'approve'} disabled={!!state.busy} onClick={() => act('approve')}>{stuck ? 'Continue as passed' : 'Approve'}</Button>
+        {choices.map(([c, label]) => (
+          <Button key={c} busy={state.busy === `choice:${c}`} disabled={!!state.busy} onClick={() => choose(c)} title={`Choose "${c}" (sgb choose ${run.number} ${c})`}>{label || c}</Button>
+        ))}
         {run.canChange && <Button tone={mode ? 'selected' : 'default'} icon="edit" onClick={() => setMode(mode ? null : 'changes')}>{stuck ? 'Run it again' : 'Request changes'}</Button>}
       </div>
       {mode && (
@@ -212,7 +243,7 @@ function Decision({ run, base, step }) {
           <label className="small muted" htmlFor="note">The note becomes a checkbox under Task {run.number} in tasks.md for the builder.</label>
           <textarea id="note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
           <div className="row">
-            <Button tone="primary" type="submit" busy={state.busy} disabled={!note.trim()}>{stuck ? 'Add note and run again' : 'Request changes'}</Button>
+            <Button tone="primary" type="submit" busy={state.busy === 'changes'} disabled={!note.trim() || !!state.busy}>{stuck ? 'Add note and run again' : 'Request changes'}</Button>
             <Button tone="ghost" type="button" onClick={() => setMode(null)}>Cancel</Button>
           </div>
         </form>

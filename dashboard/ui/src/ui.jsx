@@ -20,6 +20,8 @@ const ICONS = {
   skill: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z',
   review: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z',
   command: 'M5 7l5 5-5 5M12 17h7',
+  parallel: 'M3 12h5M8 12l4-5h8M8 12l4 5h8',
+  workflow: 'M4 4h7v7H4zM13 13h7v7h-7zM7.5 11v5.5H13',
   gate: 'M6 21V8a6 6 0 0112 0v13M3 21h18',
   end: 'M5 12.5l4.5 4.5L19 7.5',
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',

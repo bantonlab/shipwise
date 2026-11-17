@@ -9,8 +9,8 @@ import { approve, newTask, requestChanges, taskPosition, taskWorkflowName } from
 import { SgbError, insideDir, insideTasks, resolveTask, taskDir, taskNumber, taskRelFor } from '../engine/paths.js';
 import { STALE_AFTER, acquireLock, lockPath, readLock } from '../engine/runlock.js';
 import { listTasks, readTrail, taskCost } from '../engine/state.js';
-import { addTaskNote, findTask, formatTasks, parseTasks, tidyTasks } from '../engine/tasks.js';
-import { deleteWorkflow, listWorkflows, loadWorkflow, saveWorkflow, validateWorkflow } from '../engine/workflow.js';
+import { addTaskNote, duplicateTasks, findTask, formatTasks, parseTasks, tidyTasks } from '../engine/tasks.js';
+import { deleteWorkflow, endOutcomes, listWorkflows, loadWorkflow, saveWorkflow, stepOutcomes, validateWorkflow } from '../engine/workflow.js';
 import { PKG, USER, makeRepo, tasksMd } from './helpers.js';
 
 /**
@@ -67,7 +67,8 @@ test('frontmatter: read, set, add a block, append', () => {
 test('paths: task numbers and run folders are validated; writes only inside tasks/ and workflows/, symlinks included', () => {
   const root = makeRepo();
   for (const ref of ['3', 'task-3', 'Task 3', '#3', 'TASK3']) assert.equal(taskNumber(ref), 3, ref);
-  for (const ref of ['0', 'x', '3a', '../3', '']) assert.throws(() => taskNumber(ref), /give a task number/, ref);
+  for (const ref of ['x', '3a', '../3', '']) assert.throws(() => taskNumber(ref), /give a task number/, ref);
+  assert.throws(() => taskNumber('0'), /Task 0 is the sample/);
   assert.equal(taskDir(root, '7', USER), `sgb-orchestrator/tasks/${USER}/runs/task-7`);
   assert.throws(() => taskDir(root, 'sgb-orchestrator/config.json'), /not a task run folder/);
   for (const [u, t] of [['..', 'task-1'], ['u/v', 'task-1'], ['u', '..'], ['u', 'archive'], ['u', 'task-0'], ['u', 'task-1/..']]) assert.throws(() => taskRelFor(u, t), SgbError);
@@ -112,7 +113,7 @@ test('workflow: validation catches the mistakes the editor must block', () => {
     return validateWorkflow(w).errors.join('\n');
   };
   assert.match(errs((w) => { w.start = 'nope'; }), /choose a start step/);
-  assert.match(errs((w) => { w.edges[0].on = 'approved'; }), /"approved" isn't an outcome of a skill step/);
+  assert.match(errs((w) => { w.edges[0].on = 'approved'; }), /"approved" isn't one of its outcomes \(pass, fail\)/);
   assert.match(errs((w) => { w.edges.push({ from: 'go', to: 'end', on: 'pass' }); }), /two "pass" arrows/);
   assert.match(errs((w) => { delete w.edges[2].max; }), /loop through .* has no limit/);
   assert.match(errs((w) => { w.nodes[2].file = '../../etc/passwd'; }), /inside the task's run folder/);
@@ -125,7 +126,7 @@ test('workflow: validation catches the mistakes the editor must block', () => {
   assert.equal(errs(() => {}), '');
   // decisions: steps decide and depend on named ones only
   assert.match(errs((w) => { w.nodes[0].when = 'risky'; }), /runs when "risky", which isn't one of the workflow's decisions/);
-  assert.match(errs((w) => { w.decisions = { risky: 'x' }; w.nodes[1].decides = ['risky']; }), /only Skill steps can make decisions/);
+  assert.match(errs((w) => { w.decisions = { risky: 'x' }; w.nodes[2].decides = ['risky']; }), /only Skill and Command steps can make decisions/);
   assert.match(errs((w) => { w.decisions = { risky: '' }; }), /decision "risky": say when it applies/);
   assert.match(errs((w) => { w.decisions = { 'Not OK': 'x' }; }), /names use lowercase letters/);
   assert.match(errs((w) => { w.decisions = { risky: 'x' }; w.nodes[3].when = 'risky'; }), /End step can't depend on a decision/);
@@ -136,6 +137,51 @@ test('workflow: validation catches the mistakes the editor must block', () => {
   assert.match(validateWorkflow(dw).warnings.join(), /no step decides "risky"/);
   dw.nodes[0].decides = ['risky'];
   assert.deepEqual(validateWorkflow(dw), { errors: [], warnings: [] });
+  // outcomes: a step's own, a command's exit codes, a gate's choices, skipped for a conditional step
+  const oc = small();
+  oc.decisions = { risky: 'x' };
+  oc.nodes[0].decides = ['risky'];
+  oc.nodes[0].outcomes = { large: 'needs a plan first' };
+  Object.assign(oc.nodes[1], { exits: { 2: 'flaky' }, timeout: 60, retries: 2, decides: ['risky'], sendOutput: true });
+  Object.assign(oc.nodes[2], { choices: { ship: 'Ship it' }, when: 'risky' });
+  oc.edges.push({ from: 'go', to: 'ok', on: 'large' }, { from: 'check', to: 'check', on: 'flaky', max: 1 },
+    { from: 'ok', to: 'end', on: 'ship' }, { from: 'ok', to: 'go', on: 'skipped', max: 1 });
+  assert.deepEqual(validateWorkflow(oc), { errors: [], warnings: [] });
+  assert.deepEqual(stepOutcomes(oc.nodes[1]), ['pass', 'fail', 'flaky']);
+  assert.deepEqual(stepOutcomes(oc.nodes[2]), ['approved', 'changes', 'ship', 'skipped']);
+  assert.match(errs((w) => { w.nodes[0].outcomes = { pass: 'x' }; }), /outcome "pass" is a built-in outcome/);
+  assert.match(errs((w) => { w.nodes[2].choices = { 'Ship It': 'x' }; }), /choice "Ship It": names use lowercase/);
+  assert.match(errs((w) => { w.nodes[1].exits = { 300: 'x' }; }), /"300" isn't an exit code/);
+  assert.match(errs((w) => { w.nodes[1].timeout = 0; }), /timeout is a whole number of seconds/);
+  assert.match(errs((w) => { w.nodes[2].retries = 1; }), /only Skill, Command and Parallel steps retry/);
+  assert.match(errs((w) => { w.inputs = { 'bad-name': 'x' }; }), /input "bad-name": names use letters/);
+  // parallel: fresh Skill steps and Commands, which need no arrows of their own
+  const par = small();
+  par.nodes.push({ id: 'both', type: 'parallel', steps: ['r1', 'lint'] }, { id: 'r1', type: 'skill', prompt: 'review', readOnly: true }, { id: 'lint', type: 'command', run: 'true' });
+  par.edges[1] = { from: 'check', to: 'both', on: 'pass' };
+  par.edges.push({ from: 'both', to: 'ok', on: 'pass' }, { from: 'both', to: 'go', on: 'fail', max: 1 });
+  assert.deepEqual(validateWorkflow(par), { errors: [], warnings: [] });
+  par.nodes[5] = { id: 'r1', type: 'skill', prompt: 'review' };
+  assert.match(validateWorkflow(par).errors.join(), /runs r1, a builder step; steps run in parallel must start fresh/);
+  par.nodes[4].steps = ['ok'];
+  assert.match(validateWorkflow(par).errors.join(), /only Skill and Command steps run in parallel/);
+  // workflow steps: another workflow, finishing with its End outcomes
+  const wroot = makeRepo();
+  const child = small();
+  child.nodes.push({ id: 'gave-up', type: 'end', outcome: 'abandoned' });
+  child.edges.push({ from: 'ok', to: 'gave-up', on: 'changes' });
+  child.edges = child.edges.filter((/** @type {any} */ e) => !(e.from === 'ok' && e.on === 'changes' && e.to === 'go'));
+  saveWorkflow(wroot, 'review-loop', child);
+  const parent = small();
+  parent.name = 'outer';
+  parent.nodes[0] = { id: 'go', type: 'workflow', workflow: 'review-loop' };
+  parent.edges.push({ from: 'go', to: 'end', on: 'abandoned' });
+  assert.deepEqual(validateWorkflow(parent, { root: wroot }), { errors: [], warnings: [] });
+  assert.deepEqual(stepOutcomes(parent.nodes[0], { 'review-loop': endOutcomes(child) }), ['pass', 'fail', 'abandoned']);
+  parent.nodes[0].workflow = 'outer';
+  assert.match(validateWorkflow(parent, { root: wroot }).errors.join(), /a workflow can't run itself/);
+  parent.nodes[0].workflow = 'nope';
+  assert.match(validateWorkflow(parent, { root: wroot }).errors.join(), /"abandoned" isn't one of its outcomes/);
   // skills: names, patterns and paths inside the repo
   assert.match(errs((w) => { w.nodes[0].skills = ['../outside/x.md']; }), /must be a path inside the repo/);
   const sk = small();
@@ -216,13 +262,29 @@ test('tasks: past the newest 3, tasks move to the top of the archive, which roll
 
   // typed straight into tasks.md: two new tasks at the top, one without a number
   fs.writeFileSync(tasksMd(root), read(tasksMd(root)).replace('## Task 4', '## Task: six\n- [ ] typed\n\n## Task 5: five\n\n## Task 4'));
-  assert.deepEqual(tidyTasks(root, USER), { numbered: [6], archived: [2, 3] });
+  assert.deepEqual(tidyTasks(root, USER), { numbered: [6], archived: [2, 3], fromNext: null });
   assert.deepEqual(parseTasks(read(tasksMd(root))).sections.map((s) => [s.number, s.title]), [[6, 'six'], [5, 'five'], [4, 'four']]);
   // archive 1 was full after Task 2, so Task 3 starts archive 2; both read newest first
   assert.deepEqual(parseTasks(read(archive(1))).sections.map((s) => s.number), [2, 1]);
   assert.deepEqual(parseTasks(read(archive(2))).sections.map((s) => s.number), [3]);
-  assert.deepEqual(tidyTasks(root, USER), { numbered: [], archived: [] });
+  assert.deepEqual(tidyTasks(root, USER), { numbered: [], archived: [], fromNext: null });
   assert.equal(newTask(root, USER).number, 7, 'numbers continue past archived tasks');
+  // "## Next": its checkboxes become the newest task (titled by its first item), and it's left with a bare checkbox;
+  // "## task-N" headings count too; Task 0, the template's sample, is never renumbered
+  fs.writeFileSync(tasksMd(root), `${read(tasksMd(root)).replace('## Task 7', '## Next\n\n- [ ] Rate-limit login\n- [ ] Friendly error\n\n## task-8\n- [ ] dashed\n\n## Task 7')}\n## Task 0: Sample\n`);
+  assert.deepEqual(tidyTasks(root, USER), { numbered: [9], archived: [0, 5, 6], fromNext: 9 });
+  assert.match(read(tasksMd(root)), /\n## Next\n\n- \[ \]\n\n## Task 9: Rate-limit login\n\n- \[ \] Rate-limit login\n- \[ \] Friendly error\n\n## task-8\n- \[ \] dashed\n\n## Task 7/);
+  assert.equal(findTask(root, USER, 8)?.title, '');
+  assert.equal(findTask(root, USER, 0)?.archived, true, 'the sample archives like any task');
+  // numbers you give yourself are kept, and unnumbered tasks continue after the highest
+  fs.writeFileSync(tasksMd(root), read(tasksMd(root)).replace('## Task 9', '## Task 12: twelve\n\n## Task: next\n\n## Task 9'));
+  assert.deepEqual(tidyTasks(root, USER).numbered, [13]);
+  assert.deepEqual(parseTasks(read(tasksMd(root))).sections.map((s) => s.number), [12, 13, 9]);
+  assert.deepEqual(duplicateTasks(root, USER), []);
+  // a number used twice (here, one that's already in the archive) is reported with both places
+  fs.writeFileSync(tasksMd(root), read(tasksMd(root)).replace('## Task 12', '## Task 2: again\n\n## Task 12'));
+  assert.deepEqual(duplicateTasks(root, USER), [{ number: 2, files: ['sgb-orchestrator/tasks/test-user/tasks.md', 'sgb-orchestrator/tasks/test-user/archive/1-archive.md'] }]);
+  fs.writeFileSync(tasksMd(root), read(tasksMd(root)).replace('## Task 2: again\n\n', ''));
 
   // an archived task is still found, and notes still land under it
   assert.equal(findTask(root, USER, 2)?.archived, true);
@@ -331,7 +393,11 @@ test('init: creates the user folder from templates/tasks/Username and copies sta
   for (const f of ['README.md', 'tasks.md', 'specs/README.md']) {
     assert.equal(read(path.join(root, `sgb-orchestrator/tasks/${USER}`, f)), read(path.join(PKG, 'templates/tasks/Username', f)), `${f} comes from templates/tasks/Username`);
   }
-  assert.deepEqual(parseTasks(read(tasksMd(root))).sections, [], 'a new tasks.md has no tasks yet');
+  const fresh = parseTasks(read(tasksMd(root)));
+  assert.deepEqual(fresh.sections.map((t) => t.number), [0], 'a new tasks.md has only the Task 0 sample');
+  assert.deepEqual(fresh.next, { title: '', body: '- [ ]' }, 'and a "## Next" with only a bare checkbox');
+  assert.deepEqual(tidyTasks(root, USER), { numbered: [], archived: [], fromNext: null }, 'which never becomes a task on its own');
+  assert.deepEqual(parseTasks(read(tasksMd(root))).sections.map((t) => t.number), [0]);
   assert.match(read(path.join(root, '.gitignore')), /^sgb-orchestrator\/tasks\/\*\/runs\/\*\/raw\/$/m);
   const plan = path.join(root, '.claude/skills/plan/SKILL.md');
   assert.equal(fs.readFileSync(plan, 'utf8'), fs.readFileSync(path.join(PKG, 'templates/skills/plan/SKILL.md'), 'utf8'));

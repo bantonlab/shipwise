@@ -1,3 +1,6 @@
+# Fast checks only: typecheck, unit/API/end-to-end tests (with a fake claude) and the
+# committed-UI check. The Docker-mode test is slow (it builds the image), so it isn't run here:
+# run it locally with `SGB_DOCKER_TEST=1 node --test test/docker.test.js`.
 name: ci
 
 on:
@@ -8,31 +11,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest   # has bash, git and jq already
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: sudo apt-get install -y jq
-      - run: npm ci --ignore-scripts
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run check:ui
-
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: sudo apt-get install -y jq
-      - run: docker build -t sgb-orchestrator:test .
-      - run: node --test test/docker.test.js
-        env:
-          SGB_DOCKER_TEST: '1'
-          SGB_TEST_IMAGE: sgb-orchestrator:test
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check

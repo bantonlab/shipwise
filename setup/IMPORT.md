@@ -63,7 +63,16 @@ argument.
      pack decides at runtime whether a stage applies, declare a decision and use `decides`
      and `when`. Give every loop a `max`. Keep
      the default workflow untouched; people pick the pack's workflow per task
-     (a `Workflow: <pack>` line under a task, or `sgb new "<title>" --workflow <pack>`) or merge parts of it in the dashboard editor.
+     (a `Workflow: <pack>` line under a task, or `sgb new "<title>" --workflow <pack>`), run
+     it as a Workflow step inside another workflow, or merge parts of it in the dashboard
+     editor.
+     Use the other step types where the pack's process calls for them: a `parallel` step
+     for stages that run side by side (fresh or read-only skills, and commands), custom
+     `outcomes` where a stage picks between paths, gate `choices` where a person picks one,
+     and `timeout` or `retries` for slow or flaky tools. End the workflow in End steps with
+     an `outcome` that says how it finished (for example `shipped` or `dropped`): then
+     people can drop the pack's whole workflow into another workflow as a Workflow step
+     (`{"type": "workflow", "workflow": "<pack>"}`) and route on those outcomes.
      Also write `<pack>.layout.json` with a top-to-bottom position for each step (x 0 for
      the main path, x 300 for side branches, 120 apart vertically). Check it with
      `sgb workflows`; it must have no errors. Add a short note on anything the pack does

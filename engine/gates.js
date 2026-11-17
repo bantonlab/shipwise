@@ -1,14 +1,15 @@
 // @ts-check
 /**
- * What a person can do while a run waits on them: approve, or request changes. One
- * implementation behind `sgb approve|changes|qa|new` and the dashboard's gate nodes.
+ * What a person can do while a run waits on them: approve, request changes, or pick one of a
+ * gate's choices. One implementation behind `sgb approve|changes|choose|qa|new` and the
+ * dashboard's gate nodes.
  * Each action returns the lines the CLI prints; failures throw SgbError.
  *
  * A run waits in two situations (see engine/factory.sh):
  *   - at a gate step
  *   - after an outcome the workflow has no arrow for ("stuck")
  * Either way the decision goes in the run folder's raw/decision.json, `{ node, outcome, note }`:
- * approved | changes at a gate, pass | retry when stuck. The waiting engine reads it and removes
+ * approved | changes | one of its choices at a gate, pass | retry when stuck. The waiting engine reads it and removes
  * it; if no engine is running, the next `sgb run` picks it up. A note from "request changes"
  * becomes a checkbox at the end of the task's section in tasks.md, and the engine passes it to
  * the next step as feedback.
@@ -63,7 +64,7 @@ export function taskPosition(task) {
   return { state, workflowName: name, workflow, nodeId, step, waiting, canChange, reason: state?.waiting_on ?? null };
 }
 
-/** @param {Task} task @param {string} node @param {'approved' | 'changes' | 'pass' | 'retry'} outcome @param {string} [note] */
+/** @param {Task} task @param {string} node @param {string} outcome approved | changes | a gate's choice | pass | retry @param {string} [note] */
 function decide(task, node, outcome, note) {
   const file = taskFile(task, DECISION);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -114,6 +115,24 @@ export function requestChanges(task, note) {
   }
   decide(task, pos.nodeId, 'changes', note);
   return { kind: 'gate', lines: [`Changes requested at ${where}; the note is a task under ${label(task)} in ${file}.`] };
+}
+
+/**
+ * `sgb choose`: pick one of the choices a gate offers (its `choices`). A note goes to the next
+ * step as feedback; unlike "request changes", it isn't added to the task.
+ * @param {Task} task @param {string} choice @param {string} [note]
+ */
+export function choose(task, choice, note) {
+  const pos = taskPosition(task);
+  const where = pos.step?.title ?? pos.nodeId;
+  if (pos.waiting !== 'gate') throw notWaiting(pos, task);
+  const choices = Object.keys(pos.step?.choices ?? {});
+  if (!choices.includes(choice)) {
+    const can = choices.length ? `its choices are ${choices.join(', ')}` : 'it has no choices';
+    throw new SgbError(`${where} doesn't offer "${choice}": ${can} (or approve, or request changes).`, 400);
+  }
+  decide(task, pos.nodeId, choice, note);
+  return { kind: 'gate', lines: [`${label(task)}, ${where}: ${choice}.`] };
 }
 
 /** `sgb qa`: request changes with the note tagged [qa]. @param {Task} task @param {string} issue */

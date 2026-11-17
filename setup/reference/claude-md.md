@@ -44,14 +44,20 @@ Copy these as they are, replacing the `<…>` placeholders with the repo's own d
   `sgb new "<title>"`), and only work on the task you were given.
 - Longer specs go in that user folder's `specs/` (a file, or a folder per bigger feature),
   linked from the task.
+- Earlier tasks record what was done and why: a `Result:` line and its reasons under each
+  finished task. If you think related work was done before, look in the task lists
+  (`sgb-orchestrator/tasks/*/tasks.md` and `sgb-orchestrator/tasks/*/archive/`) and follow
+  the decisions they record unless the new task says otherwise. Otherwise skip them.
 - Features go through `sgb run <N>`. People decide at the workflow's gates with
-  `sgb approve <N>` or `sgb changes <N> "<note>"` (or in the dashboard). A note becomes a
-  checkbox under the task. Never record gate decisions in markdown files.
+  `sgb approve <N>`, `sgb changes <N> "<note>"` or `sgb choose <N> <choice>` (or in the
+  dashboard). A note from `sgb changes` becomes a checkbox under the task. Never record
+  gate decisions in markdown files.
 - QA issues go under the task as `- [ ] [qa] <what's wrong, where, what's expected>`.
 - A run stops for you only where a step flagged that a person is needed (or a loop hits
   its limit); otherwise it runs to the end. Each run's files are in
   `tasks/<user>/runs/task-N/` while it runs.
-- A finished run adds `Result: <what was done and why>` under the task's heading and
+- A finished run adds `Result: <what was done and why>` under the task's heading, with up
+  to five `- ` lines of reasons (decisions, review findings, what a person asked for), and
   deletes its run folder. Runs don't commit; review the changes and commit them yourself.
 
 ## Maintaining this file

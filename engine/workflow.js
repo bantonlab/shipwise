@@ -12,47 +12,89 @@
  * Step types and the outcomes their arrows can take:
  *   skill    one `claude -p` run with the step's skills: names   pass | fail (blocked, or a review
  *            in .claude/skills/, patterns like review-*, or       that found something to change)
- *            paths to files or folders of instructions. Builder
+ *            paths to files or folders of instructions. Builder   | each of its `outcomes`
  *            steps resume one session; fresh steps start clean;
  *            read-only steps review. `changes: true` points the
  *            step at the change set so far.
- *   command  a shell command, e.g. the tests                     pass | fail (non-zero exit)
- *   gate     waits for a person (sgb approve / changes, or the   approved | changes
- *            gate node in the editor); the decision is kept with
- *            the run, never in a markdown file. A gate takes
- *            "request changes" only if it has a changes arrow.
- *   end      the run is done
+ *   command  a shell command, e.g. the tests. It can write        pass (exit 0) | fail | each of its
+ *            key=value lines to $SGB_OUTPUT: outcome=<name>,      `outcomes` | the outcomes its
+ *            its decisions, and named outputs ({out.step.key}).   `exits` map exit codes to
+ *   parallel runs its `steps` (fresh Skill steps, or Commands)    pass (all passed) | fail
+ *            at once; their feedback goes on together
+ *   workflow runs another workflow inside this run               pass | fail | the `outcome` of the
+ *                                                                 End step it reached
+ *   gate     waits for a person (sgb approve / changes / choose, approved | changes | each of its
+ *            or the dashboard); the decision is kept with the     `choices`
+ *            run. "Request changes" needs a changes arrow.
+ *   end      the run is done (in a workflow a Workflow step started: back to that step, with this
+ *            End's `outcome`, default pass)
  * When a step's outcome has no arrow, the run waits for a person, like a gate.
  * An arrow may set `max`: how many times a run may take it. Every loop needs one.
+ * Skill and Command steps can set `timeout` (seconds) and `retries` (runs again on fail first).
  *
  * Each step's feedback goes to the next step's prompt. The workflow can name decisions
- * (`decisions: { name: "when it applies" }`): a Skill step with `decides: [name]` makes them, and
- * a step with `when: name` is skipped (as if it passed, or was approved) unless one was made.
+ * (`decisions: { name: "when it applies" }`): a Skill or Command step with `decides: [name]` makes
+ * them, and a step with `when: name` is skipped unless one was made: it follows its `skipped`
+ * arrow, else counts as passed (approved, for a gate). `inputs: { name: "default" }` are values
+ * a run can be given (`sgb run N --set name=value`), used as {input.name}; an input named after a
+ * decision, set to true, makes that decision.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { DIR, NAME, PKG, SgbError, insideDir } from './paths.js';
 
+/** Each type's built-in outcomes; steps can add their own (see stepOutcomes). */
 export const STEP_TYPES = /** @type {const} */ ({
   skill: { outcomes: ['pass', 'fail'], label: 'Skill' },
   command: { outcomes: ['pass', 'fail'], label: 'Command' },
+  parallel: { outcomes: ['pass', 'fail'], label: 'Parallel' },
+  workflow: { outcomes: ['pass', 'fail'], label: 'Workflow' },
   gate: { outcomes: ['approved', 'changes'], label: 'Gate' },
   end: { outcomes: [], label: 'End' },
 });
+
+const OUTCOME = /^[a-z][a-z0-9_-]*$/;
+const RESERVED = ['pass', 'fail', 'approved', 'changes', 'retry', 'skipped'];
+
+/**
+ * The outcomes a step's arrows can take: its type's, plus its own `outcomes`, the outcomes its
+ * `exits` name, a gate's `choices`, a Workflow step's End outcomes, and `skipped` for a step with
+ * `when`. The dashboard has a copy of this (ui/src/Diagram.jsx).
+ * @param {Step} n @param {Record<string, string[]>} [workflowEnds] each workflow's End outcomes
+ * @returns {string[]}
+ */
+export function stepOutcomes(n, workflowEnds = {}) {
+  const base = /** @type {readonly string[]} */ (STEP_TYPES[n.type]?.outcomes ?? []);
+  const own = [
+    ...(n.type === 'skill' || n.type === 'command' ? Object.keys(n.outcomes ?? {}) : []),
+    ...(n.type === 'command' ? Object.values(n.exits ?? {}) : []),
+    ...(n.type === 'gate' ? Object.keys(n.choices ?? {}) : []),
+    ...(n.type === 'workflow' && n.workflow ? workflowEnds[n.workflow] ?? [] : []),
+    ...(n.when && n.type !== 'end' ? ['skipped'] : []),
+  ];
+  return [...new Set([...base, ...own])];
+}
+
+/** The outcomes a workflow's End steps finish with. @param {Workflow} wf */
+export function endOutcomes(wf) {
+  return [...new Set((wf.nodes ?? []).filter((n) => n.type === 'end').map((n) => n.outcome || 'pass'))];
+}
 
 /**
  * @typedef {{
  *   id: string, type: keyof typeof STEP_TYPES, title?: string, when?: string,
  *   skills?: string[], skill?: string, prompt?: string, session?: 'builder' | 'fresh', readOnly?: boolean,
  *   changes?: boolean, decides?: string[], tools?: string[], model?: string,
- *   run?: string,
- *   file?: string, message?: string,
- *   keep?: boolean
+ *   outcomes?: Record<string, string>, timeout?: number, retries?: number,
+ *   run?: string, exits?: Record<string, string>, sendOutput?: boolean,
+ *   steps?: string[], workflow?: string,
+ *   file?: string, message?: string, choices?: Record<string, string>,
+ *   keep?: boolean, outcome?: string
  * }} Step
  * @typedef {{ from: string, to: string, on: string, max?: number }} Arrow
  * @typedef {{
  *   name?: string, description?: string, start: string, nodes: Step[], edges: Arrow[],
- *   decisions?: Record<string, string>
+ *   decisions?: Record<string, string>, inputs?: Record<string, string>
  * }} Workflow
  * @typedef {Record<string, { x: number, y: number }>} Layout
  */
@@ -181,6 +223,28 @@ export function validateWorkflow(wf, ctx = {}) {
   const decisions = new Set(Object.keys(wf.decisions ?? {}));
   for (const d of decisions) if (!/^[a-z][a-z0-9_]*$/.test(d)) errors.push(`decision "${d}": names use lowercase letters, digits and _`);
   for (const [d, why] of Object.entries(wf.decisions ?? {})) if (typeof why !== 'string' || !why.trim()) errors.push(`decision "${d}": say when it applies`);
+  for (const [k, v] of Object.entries(wf.inputs ?? {})) {
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(k)) errors.push(`input "${k}": names use letters, digits and _`);
+    if (!['string', 'number', 'boolean'].includes(typeof v)) errors.push(`input "${k}": the default must be text`);
+  }
+  /** @type {Record<string, string[]>} */
+  const workflowEnds = {};
+  for (const n of wf.nodes) {
+    if (n.type !== 'workflow' || !n.workflow || !ctx.root || n.workflow in workflowEnds) continue;
+    try {
+      workflowEnds[n.workflow] = endOutcomes(loadWorkflow(ctx.root, n.workflow).workflow);
+    } catch {
+      /* reported below */
+    }
+  }
+  const branches = new Set(wf.nodes.flatMap((n) => (n.type === 'parallel' && Array.isArray(n.steps) ? n.steps : [])));
+  /** @param {string} label @param {string} what @param {Record<string, unknown> | undefined} map */
+  const names = (label, what, map) => {
+    for (const k of Object.keys(map ?? {})) {
+      if (!OUTCOME.test(k)) errors.push(`${label}: ${what} "${k}": names use lowercase letters, digits, - and _`);
+      else if (RESERVED.includes(k)) errors.push(`${label}: ${what} "${k}" is a built-in outcome; pick another name`);
+    }
+  };
   for (const n of wf.nodes) {
     const label = n.title || n.id;
     if (!n.id || !/^[a-z0-9][a-z0-9_-]*$/.test(n.id)) errors.push(`step "${n.id}": ids use lowercase letters, digits, - and _`);
@@ -201,8 +265,42 @@ export function validateWorkflow(wf, ctx = {}) {
           warnings.push(`${label}: skill "${e}" isn't in .claude/skills/`);
         }
       }
+    }
+    if (n.type === 'skill' || n.type === 'command') {
       for (const d of n.decides ?? []) if (!decisions.has(d)) errors.push(`${label}: decides "${d}", which isn't one of the workflow's decisions`);
-    } else if (n.decides?.length) errors.push(`${label}: only Skill steps can make decisions`);
+      names(label, 'outcome', n.outcomes);
+      if (n.timeout !== undefined && !(Number.isInteger(n.timeout) && n.timeout >= 1)) errors.push(`${label}: timeout is a whole number of seconds`);
+    } else {
+      if (n.decides?.length) errors.push(`${label}: only Skill and Command steps can make decisions`);
+      if (n.timeout !== undefined) errors.push(`${label}: only Skill and Command steps take a timeout`);
+    }
+    if (n.retries !== undefined) {
+      if (!['skill', 'command', 'parallel'].includes(n.type)) errors.push(`${label}: only Skill, Command and Parallel steps retry`);
+      else if (!(Number.isInteger(n.retries) && n.retries >= 0 && n.retries <= 10)) errors.push(`${label}: retries is a whole number from 0 to 10`);
+    }
+    if (n.type === 'command') {
+      for (const [code, o] of Object.entries(n.exits ?? {})) {
+        if (!/^\d+$/.test(code) || Number(code) > 255) errors.push(`${label}: "${code}" isn't an exit code (0-255)`);
+        if (!OUTCOME.test(o)) errors.push(`${label}: exit ${code} → "${o}": outcome names use lowercase letters, digits, - and _`);
+      }
+    }
+    if (n.type === 'gate') names(label, 'choice', n.choices);
+    if (n.type === 'end' && n.outcome !== undefined && !OUTCOME.test(n.outcome)) errors.push(`${label}: outcome names use lowercase letters, digits, - and _`);
+    if (n.type === 'parallel') {
+      if (!Array.isArray(n.steps) || !n.steps.length) errors.push(`${label}: pick the steps it runs at once`);
+      for (const b of n.steps ?? []) {
+        const s = wf.nodes.find((x) => x.id === b);
+        if (!s) errors.push(`${label}: runs "${b}", which isn't a step`);
+        else if (s.type !== 'skill' && s.type !== 'command') errors.push(`${label}: runs ${s.title || b}; only Skill and Command steps run in parallel`);
+        else if (s.type === 'skill' && !s.readOnly && s.session !== 'fresh') errors.push(`${label}: runs ${s.title || b}, a builder step; steps run in parallel must start fresh`);
+      }
+      if (n.steps?.length === 1) warnings.push(`${label}: runs only one step`);
+    }
+    if (n.type === 'workflow') {
+      if (!n.workflow || !WORKFLOW_NAME.test(n.workflow)) errors.push(`${label}: pick the workflow it runs`);
+      else if (n.workflow === wf.name) errors.push(`${label}: a workflow can't run itself`);
+      else if (ctx.root && !(n.workflow in workflowEnds)) warnings.push(`${label}: there's no workflow "${n.workflow}"`);
+    }
     if (n.when && !decisions.has(n.when)) errors.push(`${label}: runs when "${n.when}", which isn't one of the workflow's decisions`);
     if (n.when && n.type === 'end') errors.push(`${label}: an End step can't depend on a decision`);
     if (n.type === 'command' && !n.run?.trim()) errors.push(`${label}: give the command to run`);
@@ -215,8 +313,9 @@ export function validateWorkflow(wf, ctx = {}) {
     const from = ids.get(e.from);
     if (!from) errors.push(`an arrow starts at a missing step "${e.from}"`);
     if (!ids.has(e.to)) errors.push(`an arrow points to a missing step "${e.to}"`);
-    if (from && from.type in STEP_TYPES && !/** @type {readonly string[]} */ (STEP_TYPES[from.type].outcomes).includes(e.on)) {
-      errors.push(`arrow from ${from.title || from.id}: "${e.on}" isn't an outcome of a ${from.type} step (use ${STEP_TYPES[from.type].outcomes.join(' or ') || 'none'})`);
+    if (from && from.type in STEP_TYPES && !stepOutcomes(from, workflowEnds).includes(e.on)) {
+      const can = stepOutcomes(from, workflowEnds);
+      errors.push(`arrow from ${from.title || from.id}: "${e.on}" isn't one of its outcomes (${can.join(', ') || 'none'})`);
     }
     if (e.max !== undefined && !(Number.isInteger(e.max) && e.max >= 1)) errors.push(`arrow ${e.from} → ${e.to}: max must be a whole number of at least 1`);
   }
@@ -229,7 +328,11 @@ export function validateWorkflow(wf, ctx = {}) {
   if (errors.length) return { errors, warnings };
 
   // reachability
-  const out = new Map(wf.nodes.map((n) => [n.id, wf.edges.filter((e) => e.from === n.id)]));
+  // a Parallel step reaches the steps it runs
+  const out = new Map(wf.nodes.map((n) => [n.id, [
+    ...wf.edges.filter((e) => e.from === n.id),
+    ...(n.type === 'parallel' ? (n.steps ?? []).map((to) => ({ from: n.id, to, on: 'runs' })) : []),
+  ]]));
   const reach = new Set([wf.start]);
   const stack = [wf.start];
   while (stack.length) {
@@ -241,11 +344,10 @@ export function validateWorkflow(wf, ctx = {}) {
   }
   if (!wf.nodes.some((n) => n.type === 'end' && reach.has(n.id))) warnings.push('no End step is reachable');
   for (const n of wf.nodes) {
-    if (n.type === 'end') continue;
-    const have = new Set((out.get(n.id) ?? []).map((e) => e.on));
-    const missing = STEP_TYPES[n.type].outcomes.filter((o) => !have.has(o));
+    // a step a Parallel step runs needs no arrows: the Parallel step goes on
+    if (n.type === 'end' || branches.has(n.id)) continue;
     // an outcome without an arrow is allowed: the run waits for a person there
-    if (missing.length === STEP_TYPES[n.type].outcomes.length) errors.push(`${n.title || n.id} has no arrows out`);
+    if (!wf.edges.some((e) => e.from === n.id)) errors.push(`${n.title || n.id} has no arrows out`);
   }
 
   // Every loop needs a capped arrow, unless a person is in it: a loop through a gate waits for

@@ -127,7 +127,7 @@
       "type": "skill",
       "title": "Result",
       "session": "builder",
-      "prompt": "Right under the \"## Task\" heading of {task} in {tasks}, add a line starting \"Result: \" that says what was done and why, in one to three sentences. Replace an existing Result line. Change nothing else."
+      "prompt": "Right under the \"## Task\" heading of {task} in {tasks}, write what this run did, replacing any earlier result: a line starting \"Result: \" that says what was done and why in one or two sentences, then up to five short \"- \" lines with the reasons worth keeping for later work: decisions made in this run ({decided}) and why, review findings that changed the code, and anything a person asked for. The run's feedback history is in {run}/feedback.md. Change nothing else."
     },
     {
       "id": "done",

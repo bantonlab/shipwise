@@ -33,14 +33,17 @@ set -euo pipefail
 shopt -s nullglob
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-SPEC=${1:?usage: factory.sh sgb-orchestrator/tasks/<user>/runs/task-<N> [--no-wait] [--set key=value]...}
+SPEC=${1:?usage: factory.sh sgb-orchestrator/tasks/<user>/runs/task-<N> [--no-wait] [--workflow NAME] [--set key=value]...}
 SPEC=${SPEC%/}   # the run folder
 shift
 NO_WAIT=""
 SETS=()
+WF_ARG=""   # --workflow: overrides the task's Workflow: line when the run starts
 while (( $# )); do
   case $1 in
     --no-wait) NO_WAIT=1 ;;
+    --workflow) WF_ARG=${2:?--workflow needs a name}; shift ;;
+    --workflow=*) WF_ARG=${1#--workflow=} ;;
     --set) SETS+=("${2:?--set needs key=value}"); shift ;;
     --set=*) SETS+=("${1#--set=}") ;;
     *) echo "factory.sh: unknown argument $1" >&2; exit 1 ;;
@@ -179,14 +182,25 @@ title() { local t; t=$(nf "$1" title); printf '%s' "${t:-$1}"; }
 has_arrow() { jq -e --arg f "$1" --arg o "$2" 'any(.edges[]; .from == $f and .on == $o)' "$WF" >/dev/null; }
 
 if [[ -f $STATE ]]; then
+  # a run keeps the workflow it started with (inside a Workflow step, that's the bottom of the stack)
+  started=$(st '.stack[0].workflow // .workflow // "default"')
+  [[ -z $WF_ARG || $WF_ARG == "$started" ]] || die "this run already uses workflow \"$started\"; delete $SPEC/ to start over with \"$WF_ARG\""
   load_wf "$(st '.workflow // "default"')"
 else
-  name=$(task_section | sed -nE 's/^[Ww]orkflow:[ \t]*([a-z0-9][a-z0-9-]*)[ \t]*$/\1/p' | head -1)
+  name=$WF_ARG
+  [[ -n $name ]] || name=$(task_section | sed -nE 's/^[Ww]orkflow:[ \t]*([a-z0-9][a-z0-9-]*)[ \t]*$/\1/p' | head -1)
   load_wf "${name:-default}"
   jq -n --arg h "$(git rev-parse HEAD)" --arg wf "$WF_NAME" --arg start "$(jq -r .start "$WF")" \
     --argjson inputs "$(jq -c '.inputs // {} | map_values(tostring)' "$WF")" \
     '{workflow:$wf, node:$start, stack:[], waiting_on:null, waiting_kind:null, waiting_outcome:null, base_sha:$h,
       builder_session:null, counts:{}, flags:{}, inputs:$inputs, outputs:{}, feedback:null, last_log:null}' > "$STATE"
+fi
+# Billed per token only with an API key or a cloud provider; on a Claude subscription,
+# total_cost_usd is just an API-price estimate, so it's never shown as a cost.
+if [[ -n ${ANTHROPIC_API_KEY:-} || -n ${ANTHROPIC_AUTH_TOKEN:-} || -n ${CLAUDE_CODE_USE_BEDROCK:-} || -n ${CLAUDE_CODE_USE_VERTEX:-} ]]; then
+  set_st '.api_billing = true'
+else
+  set_st '.api_billing = false'
 fi
 # run inputs: --set key=value. An input named after a decision, set to true, makes that decision.
 for kv in "${SETS[@]}"; do
@@ -500,7 +514,8 @@ log "run: workflow $WF_NAME at $(st .node)"
 while :; do
   MAX_COST=$(cfg '.limits.max_cost_usd // 50')
   if jq -en --argjson s "$(spent)" --argjson m "$MAX_COST" '$s > $m' >/dev/null; then
-    wait_for "$(st .node)" stuck "Cost cap reached (\$$(spent) of \$$MAX_COST). Raise limits.max_cost_usd in sgb-orchestrator/config.json, then approve." >/dev/null
+    if [[ $(st '.api_billing') == true ]]; then capped="Cost cap reached (\$$(spent) of \$$MAX_COST)"; else capped="Usage cap reached"; fi
+    wait_for "$(st .node)" stuck "$capped. Raise limits.max_cost_usd in sgb-orchestrator/config.json, then approve." >/dev/null
     continue
   fi
   [[ $(st '.workflow') == "$WF_NAME" ]] || load_wf "$(st '.workflow')"
@@ -537,7 +552,7 @@ while :; do
         follow "$caller" "$o"
         continue
       fi
-      log "Done. Total cost \$$(spent)."
+      if [[ $(st '.api_billing') == true ]]; then log "Done. Total cost \$$(spent)."; else log "Done."; fi
       if [[ $(nf "$NODE" keep) != true ]]; then
         rm -rf "$SPEC"
         printf 'Removed the run folder %s; the task says what was done.\n' "$SPEC" >&2

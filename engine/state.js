@@ -16,8 +16,9 @@ import { findTask, listTasksFile, sectionResult, sectionWorkflow } from './tasks
  *   flags?: Record<string, boolean>, base_sha?: string, feedback?: { from: string, text: string } | null,
  *   inputs?: Record<string, string>, outputs?: Record<string, Record<string, string>>,
  *   stack?: { workflow: string, step: string }[],
- *   last_log?: string | null, builder_session?: string | null
- * }} State
+ *   last_log?: string | null, builder_session?: string | null,
+ *   api_billing?: boolean
+ * }} State  api_billing: billed per token (an API key or cloud provider), not a subscription
  */
 
 /** @param {string} dir absolute run folder @returns {State | null} */
@@ -115,7 +116,7 @@ export function listTasks(root, opts = {}) {
         node: s?.node ?? null,
         waiting_on: s?.waiting_on ?? null,
         waiting_kind: s?.waiting_kind ?? null,
-        cost: taskCost(abs),
+        cost: s?.api_billing ? taskCost(abs) : null, // a subscription isn't billed per token: no cost
         lastActivity: lastActivity(abs),
         running: readLock(abs),
       });

@@ -5,7 +5,7 @@
  * steps, retries, timeouts, a workflow inside a workflow, and a gate's own choices.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -128,4 +128,49 @@ test('command outputs, custom outcomes, parallel steps, retries, timeouts, neste
   assert.match(feedback, /a person, at Ship it\?\n\nlooks fine/);
   assert.match(feedback, /`sleep 20` timed out after 1s/);
   assert.match(fs.readFileSync(tasksMd(root), 'utf8'), /## Task 1: Power\nResult: fake/);
+});
+
+test('sgb run --workflow: overrides the task\'s Workflow: line for a new run; a started run keeps its own', { timeout: 60000 }, async () => {
+  const root = makeRepo();
+  const quick = (/** @type {string} */ msg) => ({
+    start: 'say',
+    nodes: [{ id: 'say', type: 'command', title: 'Say', run: `echo ${msg}` }, { id: 'end', type: 'end', keep: true }],
+    edges: [{ from: 'say', to: 'end', on: 'pass' }],
+  });
+  saveWorkflow(root, 'one', /** @type {any} */ (quick('ran-one')));
+  saveWorkflow(root, 'two', /** @type {any} */ (quick('ran-two')));
+  assert.equal(sgb(root, ['new', 'Pick', '--workflow', 'one']).status, 0);
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'tasks']);
+
+  assert.match(sgb(root, ['run', '1', '--workflow', 'nope']).stderr, /no workflow "nope"/);
+  const r = sgb(root, ['run', '1', '--workflow', 'two']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const state = JSON.parse(fs.readFileSync(path.join(taskPath(root, 1), 'state.json'), 'utf8'));
+  assert.equal(state.workflow, 'two', 'the flag wins over the task\'s "Workflow: one" line');
+  assert.match(fs.readFileSync(path.join(taskPath(root, 1), 'factory.log'), 'utf8'), /run: workflow two/);
+  assert.match(sgb(root, ['run', '1', '--workflow', 'one']).stderr, /already has a run using workflow "two"/);
+});
+
+test('cost: shown only when billed per token (an API key), never on a subscription', { timeout: 60000 }, async () => {
+  const { listTasks } = await import('../engine/state.js');
+  for (const [env, billed] of /** @type {const} */ ([[{}, false], [{ ANTHROPIC_API_KEY: 'sk-test' }, true]])) {
+    const root = makeRepo();
+    saveWorkflow(root, 'one', /** @type {any} */ ({
+      start: 'say',
+      nodes: [{ id: 'say', type: 'command', title: 'Say', run: 'echo hi' }, { id: 'end', type: 'end', keep: true }],
+      edges: [{ from: 'say', to: 'end', on: 'pass' }],
+    }));
+    assert.equal(sgb(root, ['new', 'Cost', '--workflow', 'one']).status, 0);
+    git(root, ['add', '-A']);
+    git(root, ['commit', '-q', '-m', 'tasks']);
+    const r = spawnSync(process.execPath, [path.join(PKG, 'engine', 'sgb.js'), 'run', '1'], { cwd: root, encoding: 'utf8', env: testEnv(env) });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(taskPath(root, 1), 'state.json'), 'utf8')).api_billing, billed);
+    const log = fs.readFileSync(path.join(taskPath(root, 1), 'factory.log'), 'utf8');
+    if (billed) assert.match(log, /Done\. Total cost \$0\b/);
+    else assert.doesNotMatch(log, /cost/i);
+    const t = listTasks(root).find((x) => x.number === 1);
+    assert.equal(t?.cost, billed ? 0 : null);
+  }
 });

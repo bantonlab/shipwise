@@ -283,17 +283,20 @@ markdown.
 
 ## Tests
 
-In the default workflow, a Command step runs `test_command`. On failure the output goes to
+Tests run only in workflow steps: Build and Fix steps don't run them. In the default
+workflow, a Command step runs `test_command`; remove that step to run no tests. On failure the output goes to
 a builder step that fixes the implementation (not the tests), up to five times, then waits
 for a person. Workflows can add a fresh test-writing step (the `test-writing` skill,
 `session: fresh`) before the tests run, and a read-only `test-review` step after them.
 
 ## Finishing a run
 
-The Result step writes a `Result: <what was done and why>` line right under the task's
-heading in tasks.md, then up to five `- ` lines with the reasons worth keeping for later
-work: decisions made in the run (`{decided}`) and why, review findings that changed the
-code, and anything a person asked for. It reads the run's `feedback.md` for these. The End
+The Plan step writes its plan to the run's `plan.md`, and Build keeps its notes there, so
+tasks.md holds only what people wrote. The Result step ticks the task's completed
+checkboxes, removes anything the run added under the task, and writes a `Result: <what was
+done and why>` line right under the heading, plus at most three `- ` lines for decisions a
+later task needs (`{decided}`, and what a person asked for, from the run's `feedback.md`).
+It leaves out what the code and git history show. The End
 step then deletes the run folder, unless it has `keep: true`; what the Result step wrote is
 what later tasks find.
 A task with a Result line and no run folder shows as done. The changes stay uncommitted in
@@ -307,7 +310,11 @@ the working tree for you to review and commit, unless the workflow has a Commit 
   from config, plus the step's `tools`. Read-only steps are also denied Edit and Write.
   Only use `bypassPermissions` inside a container.
 - **Cost.** `--max-budget-usd` applies to each run. Total spend is summed from
-  `raw/*.json` and gated at `limits.max_cost_usd`.
+  `raw/*.json` and gated at `limits.max_cost_usd`. Claude reports an API-price figure even on
+  a subscription, where nothing is billed per token, so the caps then act as usage limits and
+  the dashboard and log show a cost only when `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` is set (recorded as `api_billing`
+  in `state.json`).
 - **Timeouts.** Install GNU coreutils (`brew install coreutils` on macOS) so a step's
   `timeout` also stops everything the step started.
 - **Audit trail.** While a task runs, its raw JSON output and each command's `$SGB_OUTPUT`

@@ -56,6 +56,8 @@ export function testEnv(extra = {}) {
   const env = { ...process.env, PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH}`, ...extra };
   delete env.SGB_USER;
   delete env.SGB_HOME;
+  // a subscription unless a test says otherwise (these decide whether a cost is shown)
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX']) if (!(k in extra)) delete env[k];
   return /** @type {NodeJS.ProcessEnv} */ (env);
 }
 

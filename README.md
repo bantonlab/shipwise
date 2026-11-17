@@ -50,9 +50,8 @@ wrapper then runs your local copy.
    every reference to a moved path, writes the config, generates the shared review and
    stage skills, and adds the CLAUDE.md sections.
 5. Verifies that nothing was lost, unit by unit against the archive, then runs `sgb doctor`.
-6. Gets you started: shows you your `tasks.md`, writes your first task with you, and explains
-   how to change the workflow and run it. `init` prints the same next steps when the session
-   ends.
+6. Ends with a short GETTING STARTED list: commit, open the dashboard, add a task, run it.
+   `init` prints the same list when the session ends.
 
 You review the diff and commit. A fresh repo with no existing process takes the short
 path: a few questions, then everything is created new.
@@ -118,13 +117,14 @@ inside the modal's scroll container.
   or the archive; `sgb run` refuses a task whose number is used twice.
 - **Specs for bigger work** go in `specs/`: one file, or a folder of files for a larger
   feature. Link them from the task, and every step of the run reads them.
-- **The task file holds only tasks.** The builder ticks the checkboxes as it goes, and a note
-  from "request changes" becomes a new checkbox under the task. Gate decisions and other run
-  state live in `runs/task-N/` while the task runs.
-- **A finished task says what was done and why.** The Result step writes `Result: <what was
-  done and why>` under the task's heading, then up to five `- ` lines with the reasons worth
-  keeping: decisions the run made, review findings that changed the code, and what a person
-  asked for. Then the run folder is deleted. A task with a Result line and no run folder
+- **The task file holds only what people wrote.** The plan, progress notes, gate decisions
+  and other run state live in `runs/task-N/` while the task runs. A note from "request
+  changes" becomes a new checkbox under the task.
+- **A finished task says what was done and why, briefly.** The Result step ticks the task's
+  checkboxes, removes anything the run added, and writes `Result: <what was done and why>`
+  under the heading, plus at most three `- ` lines for decisions a later task needs. Files,
+  steps and verification are left out: the code and git history have them. Then the run
+  folder is deleted. A task with a Result line and no run folder
   shows as done.
 - **Earlier tasks are optional context.** Every Skill step gets a short note that your
   `tasks.md` and `archive/`, and everyone's `sgb-orchestrator/tasks/*/`, record what was done
@@ -171,6 +171,7 @@ number of times a run may take it, and every loop that doesn't pass through a ga
 ```bash
 sgb new "Fix the typo" --workflow quick-fix   # or a "Workflow: quick-fix" line under the task
 sgb run 3                                     # runs the workflow; waits at gates for you
+sgb run 3 --workflow quick-fix                # or pick the workflow now (overrides the task's line)
 sgb approve 3                                 # or: sgb changes 3 "what to change"
 sgb choose 3 ship "looks fine"                # pick one of a gate's choices
 sgb run 3 --set scope=api                     # give the run an input

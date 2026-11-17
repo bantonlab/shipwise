@@ -89,7 +89,7 @@ function RunView({ user, task }) {
       <header className="run-head">
         <div>
           <h1>Task {run.number}{run.title && `: ${run.title}`}</h1>
-          <span className="muted">{user} · {run.tasksFile ?? 'not in tasks.md'} · workflow <a href={`#/setup/${encodeURIComponent(run.workflow)}`}>{run.workflow}</a> · {money(run.cost)} · {ago(run.lastActivity)}</span>
+          <span className="muted">{user} · {run.tasksFile ?? 'not in tasks.md'} · workflow <a href={`#/setup/${encodeURIComponent(run.workflow)}`}>{run.workflow}</a>{run.cost != null && <span title="Billed to your API key or cloud provider"> · {money(run.cost)}</span>} · {ago(run.lastActivity)}</span>
           {run.within?.length > 0 && (
             <div className="within small" title="The Workflow steps this run is inside; the diagram shows the inner workflow">
               <span className="muted">Inside: </span>
@@ -126,21 +126,29 @@ function RunDiagram({ wf, layout, run, onWaitingClick }) {
   const visited = useMemo(() => new Set(run.visited), [run.visited]);
   const skipped = useMemo(() => new Set(run.skipped ?? []), [run.skipped]);
   const pos = useMemo(() => Object.fromEntries(wf.nodes.map((n, i) => [n.id, layout[n.id] ?? fallbackPosition(i)])), [wf, layout]);
+  // React Flow drops a node's measured size (and hides it and its edges) whenever it gets a new
+  // node object without one, and every live update builds new objects; so keep the sizes it
+  // reports and pass them back in
+  const [measured, setMeasured] = useState(/** @type {Record<string, { width: number, height: number }>} */ ({}));
+  const onNodesChange = (changes) => {
+    const dims = changes.filter((c) => c.type === 'dimensions' && c.dimensions);
+    if (dims.length) setMeasured((m) => ({ ...m, ...Object.fromEntries(dims.map((c) => [c.id, c.dimensions])) }));
+  };
   const nodes = useMemo(() => wf.nodes.map((n) => {
     let status = skipped.has(n.id) ? 'skipped' : visited.has(n.id) ? 'done' : undefined;
     if (n.id === run.node && !run.done) {
       status = run.waiting === 'stuck' ? 'stuck' : run.waiting ? 'waiting' : run.running ? 'running' : 'current';
     }
     if (run.done && n.id === run.node) status = 'done';
-    return { id: n.id, type: 'step', position: pos[n.id], data: { step: n, isStart: wf.start === n.id, status }, draggable: false, connectable: false };
-  }), [wf, pos, visited, skipped, run]);
+    return { id: n.id, type: 'step', position: pos[n.id], measured: measured[n.id], data: { step: n, isStart: wf.start === n.id, status }, draggable: false, connectable: false };
+  }), [wf, pos, visited, skipped, run, measured]);
   const edges = useMemo(() => toEdges(wf, pos, { taken: new Set(run.taken), dim: true }), [wf, pos, run.taken]);
   useEffect(() => {
     const n = pos[run.node];
     if (n) setTimeout(() => flow.setCenter(n.x + 100, n.y + 30, { zoom: 0.95, duration: 300 }), 50);
   }, [run.node]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} nodesDraggable={false} nodesConnectable={false} connectionMode={ConnectionMode.Loose}
+    <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} nodesDraggable={false} nodesConnectable={false} connectionMode={ConnectionMode.Loose}
       elementsSelectable={false} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }} minZoom={0.2} maxZoom={1.6}
       onNodeClick={(_, n) => { if (n.id === run.node && run.waiting) onWaitingClick(); }}
       proOptions={{ hideAttribution: true }}>
@@ -236,7 +244,7 @@ function Decision({ run, base, step }) {
         {choices.map(([c, label]) => (
           <Button key={c} busy={state.busy === `choice:${c}`} disabled={!!state.busy} onClick={() => choose(c)} title={`Choose "${c}" (sgb choose ${run.number} ${c})`}>{label || c}</Button>
         ))}
-        {run.canChange && <Button tone={mode ? 'selected' : 'default'} icon="edit" onClick={() => setMode(mode ? null : 'changes')}>{stuck ? 'Run it again' : 'Request changes'}</Button>}
+        {run.canChange && <Button tone={mode ? 'selected' : 'default'} icon="edit" onClick={() => setMode(mode ? null : 'changes')}>{stuck ? 'Run again with a note' : 'Request changes'}</Button>}
       </div>
       {mode && (
         <form className="note-form" onSubmit={(e) => { e.preventDefault(); act('changes'); }}>

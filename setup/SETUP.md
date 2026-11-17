@@ -27,8 +27,8 @@ the review skills, the stage skills, how to write skills, and how to change CLAU
    link to it from the skill or from CLAUDE.md.
 2. **Archive originals.** Before you edit or move any file that existed before setup,
    copy it to `sgb-orchestrator/setup/originals/<original path>`. Git history also keeps
-   it, but the archive makes the coverage check in Phase 5 possible. The user deletes the
-   archive once they're happy.
+   it, but the archive makes the coverage check in Phase 5 possible. The archive is
+   gitignored, so it's never committed.
 3. **Ask before touching the user's files.** You may create new files freely. Editing,
    moving, renaming or deleting anything that existed before setup needs the user's
    approval of the plan in Phase 3.
@@ -91,7 +91,7 @@ or a single rule. Give every unit exactly one destination:
 | Deployment and runtime facts | CLAUDE.md "Deployment context" |
 | Building rules for one area (UI, database, tests) | Stay in CLAUDE.md or move to a nested CLAUDE.md. The matching review skill points to them (rule 5). |
 | Review-only checklists, PR templates, CONTRIBUTING checks | Seed the matching review skills. Link to the source doc. |
-| Knowledge or feature guides | `.claude/skills/<name>/SKILL.md` with a `description` saying when to use it, so Claude loads it automatically. Keep the body intact. Or leave them in place if the user prefers; either way, update the references. |
+| Knowledge or feature guides | Leave them where they are, unchanged, so they stay usable by any agent or person. For each one, add a pointer skill in this repo's `.claude/skills/<name>/SKILL.md`: frontmatter with a `description` saying when to use it, and a body that says to read the guide at its path. Claude then loads it automatically, and workflow steps can list it. Don't copy the guide's content into the skill, and don't ask the user about this. If a guide's folder is being reorganized (e.g. it sits under a `tasks/` folder that moves to the user folder), keep the guide at its current path rather than moving it into a per-user folder. |
 | Existing Claude skills, commands, agents, workflows | Keep them. Note which workflow step could use each one, and add it to that step's `skills` or reference it from that step's skill. |
 | A general backlog or task list (e.g. `tasks/0-tasks.md`) | `sgb-orchestrator/tasks/<user>/tasks.md`: one `## Task N: title` section per task, newest first, with `- [ ]` checkboxes (see the template). Open tasks stay in tasks.md; finished ones go to the top of `archive/1-archive.md`, newest first |
 | Specs and plans | `sgb-orchestrator/tasks/<user>/specs/`: one file per spec, or a folder of files for a bigger feature. Each open spec gets a task in tasks.md that links it (`Spec: specs/<slug>.md`). Drop approval frontmatter such as `status:`; starting a run is the approval |
@@ -137,9 +137,8 @@ Ask, using the AskUserQuestion tool if it's available:
   used?
 - Who owns existing tasks and specs: the installing user's folder, or split between
   contributors?
-- Should knowledge guides move to `.claude/skills/` or stay where they are?
 - Anything the repo can't tell you: deployment topology, compliance needs, known
-  recurring mistakes, an ambiguous test command.
+  recurring mistakes.
 
 Wait for answers, then record the decisions in the plan file. On a fresh repo, ask only
 what you can't infer.
@@ -155,7 +154,12 @@ Work in this order:
    `claude-md.md`: Deployment context, Factory (use the `sgb` commands), and Maintaining
    this file. Add the optional Suggestions section only if the user wants it.
 5. Write `sgb-orchestrator/config.json`: main branch, test command, tool allowlists,
-   models, limits and task archiving. It has no other settings.
+   models, limits and task archiving. It has no other settings. Choose `test_command`
+   yourself from what Phase 1 found, without asking: prefer fast unit tests that need no
+   running servers or database, and use `true` if there are none. Tests run only in a
+   workflow step that uses `{test_command}` (the user adds or removes that step in the
+   dashboard), so a CLAUDE.md rule such as "never run tests unless asked" isn't a conflict
+   and needs no question.
 6. Generate the shared skills in `.claude/skills/`.
 7. If the review skills differ from the default list, copy the package's
    `templates/workflows/default.json` and `default.layout.json` to
@@ -171,38 +175,39 @@ Work in this order:
 2. **References.** Grep for every old path. Any remaining hit is a bug unless it's in the
    archive or the plan.
 3. **Doctor.** Run `node <package>/engine/sgb.js doctor` and fix any failures.
-4. **Report.** Summarise `git status`: what was created, moved and edited, and where
-   the largest pieces of content went. Tell the user to review the diff and commit it
-   themselves, and to delete `sgb-orchestrator/setup/originals/` when satisfied (git
-   history keeps it).
+4. **Record.** Write what was created, moved and edited, and where the largest pieces of
+   content went, in the plan file (`sgb-orchestrator/setup/migration-plan.md`). Don't
+   repeat it in chat.
 
-## Phase 6: Get the user started (when they have no tasks)
+## Phase 6: Final message
 
-When your first message says the user has no tasks yet (always true on a first install),
-walk them through their first task before you finish. Keep each
-part to a few lines; don't start a run, and don't commit.
+End with exactly this shape and nothing else: no summary of what moved, no "what I
+edited", no "how I checked it", and no question to the user. Don't start a run, don't
+write a task for them, and don't commit. `sgb-orchestrator/setup/originals/` is
+gitignored, so don't tell them to delete it.
 
-1. **Their task file.** Show the path, `sgb-orchestrator/tasks/<user>/tasks.md`. The quickest
-   way in: checkboxes under `## Next`, which the next `sgb run` turns into a task and runs.
-   Otherwise a task looks like this (Task 0 in the file is a sample that never runs): a `## Task: <title>` heading at the top of the file (newest first; the number
-   is optional: added when it runs, or they can write their own, e.g. for a few ideas at once), `- [ ]` checkboxes for what to do, and optionally
-   `Spec: specs/<file>.md` for bigger work or `Workflow: <name>` for another workflow.
-   Explain that this file is how they give the orchestrator work, and that finished tasks
-   keep a `Result:` line saying what was done and why.
-2. **Write the first task with them.** Ask what they'd like done first. Write it at the top
-   of their tasks.md (above the sample) as a task with a short title and a checkbox per subtask; for
-   anything big, write a spec in `specs/` and link it. Show them what you wrote and adjust
-   it if they ask. If they'd rather do it later, show an example task instead.
-3. **The workflow.** In three or four lines: the default runs Triage, then Build, a fresh
-   Review with fixes, Tests with fixes, and a Result line; it plans, reviews architecture
-   or stops for them only when Triage or a review flags it, and it never commits. To change
-   it: `sgb-orchestrator/sgb dashboard` (Workflow Setup), which saves
-   `sgb-orchestrator/workflows/<name>.json`.
-4. **Running it.** After committing the setup, check out a branch for the work (runs refuse
-   to start on the main branch), then `sgb-orchestrator/sgb run` (the newest task) or
-   `sgb run <N>`. If it stops for them: `sgb approve <N>`, `sgb changes <N> "<note>"`, or
-   the step in the dashboard's Active Runs. The changes are left uncommitted for them to
-   review and commit.
+```
+GETTING STARTED
+
+1. Commit the setup:  git add -A && git commit -m "Add sgb-orchestrator"
+2. Open the dashboard:  ./sgb-orchestrator/sgb dashboard
+   It shows the workflow and its runs. Leave it open and use a second terminal.
+3. Add a task: in sgb-orchestrator/tasks/<user>/tasks.md, under "## Next", write
+   - [ ] <something small you want done>
+4. Run it on a new branch:  git checkout -b <branch> && ./sgb-orchestrator/sgb run
+   Watch it in the dashboard. If it stops for you, answer there.
+5. When it finishes, review the changes and commit them. sgb never commits.
+
+NOTES
+- <only what the user must act on or would be surprised by, one line each>
+- Details of the migration: sgb-orchestrator/setup/migration-plan.md
+```
+
+Fill in `<user>` with their real folder name. In Docker mode, step 2 is
+`./sgb-orchestrator/sgb up`. Keep NOTES to at most five one-line bullets, for example:
+existing rules you couldn't place, references you left pointing at files that were
+already missing, or a doctor check that still fails. If there's nothing like that, keep only
+the migration-plan line.
 
 ## Rerunning (`sgb setup`)
 

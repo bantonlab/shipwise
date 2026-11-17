@@ -19,8 +19,8 @@ starters for steps you add to a workflow.
 
 ## plan
 - **Used by:** the builder, in the Plan step (when triage decides `plan`).
-- **Purpose:** turn the task and its specs into checkable items under its heading in
-  tasks.md, with `### Phase` headings if it needs phases.
+- **Purpose:** turn the task and its specs into checkable items in the run's `plan.md`
+  (not tasks.md), with `### Phase` headings if it needs phases.
 - **Include:** how this repo breaks down work (the usual phase order, such as schema →
   backend → frontend) and the item size it expects.
 

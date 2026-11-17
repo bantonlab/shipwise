@@ -9,8 +9,9 @@
  *   sgb import <name|url> [--update]  import another system's skills, tools and workflow
  *   sgb packs                    list imported packs
  *   sgb new ["<title>"] [--workflow <name>]  add "## Task N" at the top of your tasks.md
- *   sgb run [N] [--no-wait] [--set key=value]...  run or resume Task N (default: the newest) through
- *                                its workflow; waits at gates. --set gives run inputs ({input.key})
+ *   sgb run [N] [--workflow <name>] [--no-wait] [--set key=value]...  run or resume Task N (default:
+ *                                the newest) through its workflow; waits at gates. --workflow overrides
+ *                                the task's Workflow: line for a new run. --set gives run inputs ({input.key})
  *   sgb archive                  move tasks past the newest 3 from tasks.md to archive/ (sgb new and run do this too)
  *   sgb status [--all]           list tasks: workflow, current step, what each waits on
  *   sgb approve <N> [--run]      approve where Task N waits (a gate, or a step to continue as passed)
@@ -173,7 +174,7 @@ function cmdInit(opts) {
   }
 
   const gi = path.join(root, '.gitignore');
-  const ignore = ['# sgb-orchestrator', `${DIR}/local/`, RAW_IGNORE];
+  const ignore = ['# sgb-orchestrator', `${DIR}/local/`, `${DIR}/setup/originals/`, RAW_IGNORE];
   const current = fs.existsSync(gi) ? fs.readFileSync(gi, 'utf8') : '';
   const missing = ignore.filter((l) => !current.split('\n').includes(l));
   if (missing.length > 1 || (missing.length === 1 && missing[0] !== ignore[0])) {
@@ -225,35 +226,30 @@ function wrapperScript() {
 
 /** @param {string} root @param {boolean} first */
 function launchSetup(root, first) {
-  // someone with no tasks yet gets walked through their first one (Phase 6 of SETUP.md)
-  const noTasks = !fs.existsSync(path.join(root, DIR, 'tasks')) || !listTasksFile(root, userSlug()).length;
   const what = first ? 'first install' : 'rerun: sgb-orchestrator is already installed, so re-scan for drift and refresh';
-  const status = launchAgent(root, 'SETUP.md', `Run the sgb-orchestrator setup for this repository (${what}).${noTasks ? ' The user has no tasks yet: finish with Phase 6, getting them started on their first task.' : ''}`);
-  if (noTasks) console.log(`\n${firstSteps(userSlug(), `./${DIR}/sgb`)}`);
+  const status = launchAgent(root, 'SETUP.md', `Run the sgb-orchestrator setup for this repository (${what}). Finish with the Phase 6 final message.`);
+  // the session ends with the same list (Phase 6 of SETUP.md); repeat it so it's the last thing on screen
+  if (first) console.log(`\n${firstSteps(userSlug(), `./${DIR}/sgb`)}`);
   process.exit(status);
 }
 
 /**
- * What to do after installing: review and commit, add a task, (optionally) change the workflow, run.
+ * What to do after installing: commit, open the dashboard, add a task, run it. Phase 6 of
+ * SETUP.md ends the setup session with the same list.
  * @param {string} user @param {string} cli how to call sgb @param {string} [dashboard] the command that opens it
  */
 function firstSteps(user, cli, dashboard = 'dashboard') {
-  const tasks = `${DIR}/tasks/${user}/tasks.md`;
   return [
-    'Next steps:',
-    '  1. Review the setup diff and commit it.',
-    `  2. Add work in ${tasks}: checkboxes under "## Next" (the next run makes them a task),`,
-    '     or a task section at the top, above the Task 0 sample:',
+    'GETTING STARTED',
     '',
-    '       ## Task: Rate-limit the login form',
-    '       - [ ] Allow 5 attempts per minute per IP',
-    '       - [ ] Show a friendly error when the limit is hit',
-    '',
-    `     (or run: ${cli} new "Rate-limit the login form"). Link a spec in specs/ for bigger work.`,
-    `  3. Optional: change the workflow in the dashboard: ${cli} ${dashboard} (Workflow Setup).`,
-    `  4. On a branch for the work (runs won't start on the main branch): ${cli} run`,
-    `     It runs the newest task and stops for you only when a step flags it: ${cli} approve <N>`,
-    `     or ${cli} changes <N> "<note>". Nothing is committed; a Result line under the task says what was done.`,
+    '1. Commit the setup:  git add -A && git commit -m "Add sgb-orchestrator"',
+    `2. Open the dashboard:  ${cli} ${dashboard}`,
+    '   It shows the workflow and its runs. Leave it open and use a second terminal.',
+    `3. Add a task: in ${DIR}/tasks/${user}/tasks.md, under "## Next", write`,
+    '   - [ ] <something small you want done>',
+    `4. Run it on a new branch:  git checkout -b <branch> && ${cli} run`,
+    '   Watch it in the dashboard. If it stops for you, answer there.',
+    '5. When it finishes, review the changes and commit them. sgb never commits.',
   ].join('\n');
 }
 
@@ -339,7 +335,7 @@ function cmdWorkflows() {
   process.exit(bad ? 1 : 0);
 }
 
-/** @param {string | undefined} ref @param {{ 'no-wait'?: boolean, set?: string[] }} [opts] */
+/** @param {string | undefined} ref @param {{ 'no-wait'?: boolean, set?: string[], workflow?: string }} [opts] */
 function cmdRun(ref, opts = {}) {
   if (process.env.SGB_IN_CONTAINER === '1') die(`runs happen on your machine, not in the container: ./${DIR}/sgb run ${ref ?? '<N>'}`);
   const root = repoRoot();
@@ -352,7 +348,7 @@ function cmdRun(ref, opts = {}) {
   }
   const t = task(root, ref);
   if (duplicates.includes(t.number)) die(`Task ${t.number} is used more than once, so it's unclear which one to run. Renumber one of them first.`);
-  const { command, args, options } = attempt(() => engineCommand(t, { wait: !opts['no-wait'], inputs: opts.set }));
+  const { command, args, options } = attempt(() => engineCommand(t, { wait: !opts['no-wait'], inputs: opts.set, workflow: opts.workflow }));
   const lock = attempt(() => acquireLock(t.abs, 'cli'));
   // async, so the lock's heartbeat keeps running; Ctrl-C reaches the engine, which exits, then we do
   const child = spawn(command, args, { ...options, stdio: 'inherit' });

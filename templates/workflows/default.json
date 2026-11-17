@@ -35,7 +35,7 @@
         "plan"
       ],
       "session": "builder",
-      "prompt": "Plan the task: write or refine its checkbox items under its heading in {tasks} (### Phase headings if it needs phases). Change no other task. Don't write code yet."
+      "prompt": "Plan the task in {run}/plan.md: `- [ ]` items, with ### Phase headings if it needs phases. Don't edit tasks.md. Don't write code yet."
     },
     {
       "id": "spec_review",
@@ -52,7 +52,7 @@
         "build"
       ],
       "session": "builder",
-      "prompt": "Implement every unchecked item in {task}, following CLAUDE.md. Tick each item in that task's section as you finish it. Run lint, typecheck and relevant quick tests as you go. Don't commit."
+      "prompt": "Implement {task}, following CLAUDE.md: every unchecked item in {run}/plan.md if it exists, else the task's own checkboxes. Tick plan items in {run}/plan.md as you finish them, and keep any notes there, not in tasks.md. Don't run tests, lint or typecheck: they run only as workflow steps. Don't commit."
     },
     {
       "id": "review",
@@ -97,7 +97,7 @@
         "build"
       ],
       "session": "builder",
-      "prompt": "The tests fail; the feedback has the output. Fix the implementation. Don't modify, skip or delete tests. If a test contradicts the task or its specs, leave it and report blocked with the reason. Don't commit."
+      "prompt": "The tests fail; the feedback has the output. Make every failing test pass, including ones that look unrelated to this task or were already failing: the run can't finish until they pass. Fix the code when it's wrong. Change a test only when it checks behavior that was changed on purpose, and name the test and the reason in your feedback. Never skip, delete or weaken a test just to make it pass. End with fail only when a fix needs something you can't do here, such as credentials, a service that isn't running, or a person's call on what the behavior should be. Don't commit."
     },
     {
       "id": "architecture",
@@ -113,7 +113,7 @@
       "decides": [
         "human_review"
       ],
-      "prompt": "Review the changes for this task as a whole: boundaries, dependency direction, consistency with existing patterns, and fit with the task's later phases."
+      "prompt": "Review the changes for this task as a whole: boundaries, dependency direction, consistency with existing patterns, and fit with the later phases in {run}/plan.md if there is one."
     },
     {
       "id": "human_review",
@@ -127,7 +127,7 @@
       "type": "skill",
       "title": "Result",
       "session": "builder",
-      "prompt": "Right under the \"## Task\" heading of {task} in {tasks}, write what this run did, replacing any earlier result: a line starting \"Result: \" that says what was done and why in one or two sentences, then up to five short \"- \" lines with the reasons worth keeping for later work: decisions made in this run ({decided}) and why, review findings that changed the code, and anything a person asked for. The run's feedback history is in {run}/feedback.md. Change nothing else."
+      "prompt": "Update {task} in {tasks}. Tick the task's own checkboxes that this run completed. Remove anything this run added under the task other than a person's notes (plans, progress notes, findings), so the section holds only what people wrote. Then, right under the \"## Task\" heading, write the result, replacing any earlier one: a line starting \"Result: \" with what was done and why in one or two sentences, then at most three short \"- \" lines for decisions a later task needs to know, each with its reason ({decided}; what a person asked for is in {run}/feedback.md). Leave out what the code and git history already show: files, steps, verification, plan items. Change nothing else."
     },
     {
       "id": "done",

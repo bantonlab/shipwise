@@ -133,7 +133,8 @@ export async function startServer(opts) {
       taken: trail.taken,
       skipped: trail.skipped,
       log: trail.log,
-      cost: taskCost(task.abs),
+      // only when billed per token: on a subscription, claude's cost is just an API-price estimate
+      cost: pos.state?.api_billing ? taskCost(task.abs) : null,
       lastActivity: lastActivity(task.abs),
     };
   };

@@ -10,10 +10,18 @@ skill pack, and shows you which of their skills earn their place on your code.
 1. **Add a task:** `/shipwise "Rate-limit the login form"`, or write it in your task list.
 2. **Approve the plan,** only when the task is multi-phase or has decisions the code can't settle.
 3. **Test what it hands you** and say how it went. Talk freely; dictation is fine.
-4. **Approve one list** of fixes, tests and skill edits.
+4. **Approve one list** of lessons: the tests and skill edits the task taught.
 
 Everything else is automatic: fresh-context reviews, tests, a self-score against your rubric,
-tracing each defect that reached you to its cause, and locking the lesson in.
+gathering lessons as the run goes, tracing each defect that reached you to its cause, and
+locking the lesson in. It's all one command: `/shipwise 4` picks a task up wherever it
+stopped, in any session.
+
+**Every stop looks the same.** Whenever shipwise needs you, it ends with a short checkpoint:
+what was done (the change set in a few lines, including what reviews and tests changed), the
+decisions for you, each with just enough context and a recommendation, anything to approve,
+and the next steps, including a commit with a sample message. Answer in one message
+("1a, 2b, commit"), or "yes" to take every recommendation, and it carries on.
 
 ## How shipwise thinks
 
@@ -51,11 +59,11 @@ Claude Code.
 
 | Where | What | Who changes it |
 |---|---|---|
-| `.claude/skills/shipwise/`, `shipwise-retro/`, `shipwise-setup/` | The three commands | `shipwise upgrade` only |
+| `.claude/skills/shipwise/`, `shipwise-setup/` | The two commands | `shipwise upgrade` only |
 | `.claude/agents/shipwise-*.md`, `.claude/hooks/shipwise-stop.mjs` | The reviewer, tester and scorer agents; the Stop hook | `shipwise upgrade` only |
 | `shipwise/skills/` | The repo's skills (build, plan, review-*, test-*, commit) and its overrides of pack skills | `/shipwise-setup` and every retro |
 | `shipwise/rubric.md` | What good work means here | `/shipwise-setup` and every retro |
-| `shipwise/config.json`, `packs.json` | Settings; packs the repo relies on | You, setup, `shipwise import` |
+| `shipwise/config.json`, `packs.json` | Settings (commit on approval, retro on or off, task archiving, skills to ignore); packs the repo relies on | You, setup, `shipwise import` |
 | `shipwise/tasks/<you>/` | Your tasks, archive and specs | You and the runs |
 | `shipwise/scores.jsonl` | One line per retro | The retro |
 | `## shipwise` in `CLAUDE.md` | Test command, deployment, load paths | Setup; upgrade keeps your lines |
@@ -102,10 +110,15 @@ your code: `gstack review` next to `review-core`, each with its precision and re
             fix every MUST, re-review (up to 2 more rounds)
   test      one fresh shipwise-tester: adds the tests the change needs, runs every load path it touches
   score     one fresh shipwise-scorer: rates the result against the rubric, with evidence
-  hand off  Built · Decided for you · Test by hand · Open · Reviews and tests · Self-score
+  hand off  Done · Decisions · Test by hand · Open · Reviews and tests · Self-score · Next steps
 you test it, then say how it went
-/shipwise-retro    apply your changes · trace each defect · one approval list · record · archive
+  retro     apply your changes · trace each defect · every lesson in one list · record · archive
 ```
+
+Throughout the run, anything the skills should learn goes into the run's `lessons.md` as it
+appears: a reviewer naming a gap in its skill, a finding that turned out wrong, a defect the
+scorer caught that the reviews missed, an untested load path, a rule you stated in an answer.
+Nothing is edited mid-run. The retro proposes them all at once.
 
 **Fresh context, without clearing yours.** A subagent starts with an empty context. Reviewers
 and the scorer get the task, the spec and the base commit, never the builder's account of what
@@ -118,7 +131,8 @@ stage it lets the stop through, so a stuck run can't loop.
 
 ## The feedback loop
 
-The handoff asks you to test the change and say how it went. `/shipwise-retro` then:
+The handoff asks you to test the change and say how it went. Your reply starts the retro, the
+last stage of `/shipwise` (or `/shipwise 4` later, in a new session). It:
 
 1. **Applies the changes you asked for,** re-running reviews and tests if they're more than small.
 2. **Reads your scores from what you said.** "The empty state crashed" moves `bugs` to the
@@ -129,9 +143,15 @@ The handoff asks you to test the change and say how it went. `/shipwise-retro` t
    constraint), then test for it, then a review check, then a manual step. A problem that
    comes back moves up the ladder.
 5. **Shows you one list** (the changes it made, its reading of your scores, what reached you
-   and why, and the proposed tests and edits) and applies what you approve.
+   and why, and every proposed test and edit from your feedback and the run's lessons) and
+   applies what you approve. If there's nothing to approve, it doesn't stop.
 6. **Records it** in `scores.jsonl`, writes the task's `Result:` line, archives old tasks, and
-   commits if you turned that on.
+   commits if you turned that on or said "commit".
+
+**Turning it off.** `"retro": false` in `shipwise/config.json` keeps the close but drops the
+learning: no lessons are gathered, nothing is traced or proposed, and your reply only applies
+your changes and records the task. The skills then stay as you leave them, and the report
+still shows yield and escapes.
 
 ## Measuring it
 
@@ -172,12 +192,18 @@ inside the modal's scroll container.
 - Kept the custom picker on desktop Safari, where it works (review finding)
 
 - [x] Use the native input on iOS
+
+### Task 1.1: Review
+review-frontend found the native input lost the min date. Fixed by passing `min` through.
+Rejected a suggestion to drop the custom picker everywhere: it works on desktop Safari.
 ```
 
 - `/shipwise 2` runs Task 2, `/shipwise` runs the newest unfinished task, and `/shipwise "…"`
   adds one and runs it. Write `## Task: title` by hand and the number is filled in.
 - **The `Result:` line is the task's lasting summary,** committed with the code. The run's
   working files live in `runs/task-N/` while it runs, and are deleted after the retro.
+- **Each extra stage gets a `### Task N.1` entry** (then N.2, …) when it finds something or
+  changes code: a review, the tests, the scorer or the retro's fixes, with what changed and why.
 - **Old tasks archive themselves.** Finished tasks past the newest three move to
   `archive/1-archive.md`, newest first, with a new file every 20. Unfinished tasks never move.
 
@@ -197,7 +223,7 @@ inside the modal's scroll container.
 
 ## Upgrading
 
-`./shipwise/cli upgrade` fetches the newest shipwise and updates only its own files: the three
+`./shipwise/cli upgrade` fetches the newest shipwise and updates only its own files: the two
 commands, the agents, the Stop hook and the CLAUDE.md section (keeping the lines you filled
 in). `init` recorded a hash of each, so a file nobody edited is replaced, and one your repo
 edited is kept, with the new version in `shipwise/local/upgrade/` to merge (or ask Claude to).
@@ -222,7 +248,7 @@ bin/shipwise.js      the CLI (Node built-ins only)
 lib/                 install and upgrade; skills and packs; tasks and the archive; config;
                      runs, scores and the measures; the report page
 templates/
-  commands/          shipwise, shipwise-retro (with skill-writing.md), shipwise-setup → .claude/skills/
+  commands/          shipwise (with checkpoint.md, retro.md, skill-writing.md), shipwise-setup → .claude/skills/
   agents/, hooks/    → .claude/agents/, .claude/hooks/
   skills/            the starter skills → shipwise/skills/
   rubric.md, claude-md-section.md, folder-README.md, tasks/Username/
@@ -234,8 +260,11 @@ test/                node:test
 
 ```bash
 npm install
-npm run check        # typecheck (tsc over JSDoc) and tests
+npm run check        # typecheck (tsc over JSDoc), the JSDoc check, and tests
 ```
+
+The code is plain modern JavaScript with JSDoc types, checked by TypeScript in strict mode.
+Every function has a JSDoc block; [docs/code-style.md](docs/code-style.md) has the conventions.
 
 To try a local checkout in another repo, run `node <checkout>/bin/shipwise.js init` from that
 repo. The wrapper it writes runs your checkout.

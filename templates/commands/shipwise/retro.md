@@ -1,28 +1,31 @@
----
-name: shipwise-retro
-description: After a /shipwise handoff, take the user's feedback on the result: apply the changes they ask for, trace every defect to its cause, lock each lesson in with the strongest practical control, and improve the repo's skills and rubric, with one approval from the user. Use when the user responds to a shipwise handoff, or says /shipwise-retro.
-argument-hint: "[task number]"
----
+# Retro: closing a task
 
-# Retro
-
-The user has tested a shipped task and is telling you how it went, often by dictation: long,
-loose and unpunctuated. Read for meaning. This is how the repo's skills, tests and rubric get
-better. The user's whole job here is to give feedback and approve one list. Do the analysis
-yourself: never ask them which skill should have caught something, or why.
+The last stage of `/shipwise`. The user has tested the handoff and is telling you how it went,
+often by dictation: long, loose and unpunctuated. Read for meaning. This is how the repo's
+skills, tests and rubric get better. The user's whole job here is to give feedback and approve
+one list. Do the analysis yourself: never ask them which skill should have caught something, or
+why.
 
 Load the run: `shipwise/tasks/<user>/runs/task-<N>/` (`run.json` with its `ai_scores`, plus
-`summary.md`, `notes.md`, `findings.md`, `tests.md`, `scores.md` and `plan.md`), then
-`shipwise/rubric.md`, `shipwise/config.json` and the last few lines of `shipwise/scores.jsonl`.
-Use the task in $ARGUMENTS, or the one this session shipped, or the only run with status `review`.
+`summary.md`, `notes.md`, `findings.md`, `tests.md`, `scores.md`, `lessons.md` and `plan.md`),
+then `shipwise/rubric.md`, `shipwise/config.json` and the last few lines of
+`shipwise/scores.jsonl`.
+
+**If `shipwise/config.json` has `"retro": false`,** do only the short close: step 1 without the
+Lessons part, then step 5 with no `controls` or `edits` in the record. If the user's changes
+were more than small, hand off again (stage 7) instead of closing, so they can test the fix.
 
 ## 1. Read the feedback
 
-Sort what the user said into:
+Sort what the user said into the parts below. Their reply may also answer the handoff's
+decisions ("1b") or pick a next step ("commit"): apply a decision like any other change, take
+the recommendation for each decision they didn't mention, and remember the next step for the end.
+A reply that doesn't mention testing ("looks good", "1a, commit") means nothing reached them.
 
 - **Changes to this work:** bugs they found, or things to do differently. Apply them now, with
   status `running`. If a change is more than small, run the `shipwise` skill's review and test
-  stages again on it.
+  stages again on it. Log what you changed and why as the task's next `### Task <N>.<n>` entry
+  in tasks.md (the `shipwise` skill's Stage log); a review or test run on it gets its own.
 - **Escaped defects:** each problem the user found that should not have reached them. Count
   them; `escaped` in the record is that number.
 - **Scores:** the user rarely gives numbers, and doesn't have to. Take any they give. For the
@@ -30,12 +33,13 @@ Sort what the user said into:
   anchor it fits, a missed requirement moves `spec`, a screen that feels off moves `ui`. A
   dimension the feedback doesn't touch keeps the self-score. You'll show your reading in the
   approval list, where they can correct it.
-- **Lessons:** anything that says how the work should have been built, reviewed, tested or scored.
+- **Lessons:** anything that says how the work should have been built, reviewed, tested or
+  scored. Add them to the ones already in `lessons.md` from the run.
 
 ## 2. Trace each defect (three whys)
 
-For every escaped defect, and every defect the scorer found, answer three questions from the
-run's files and the code. Stop at three; the point is the fix, not the essay.
+For every escaped defect, and every defect the scorer or tester found, answer three questions
+from the run's files and the code. Stop at three; the point is the fix, not the essay.
 
 1. **What went wrong in the code?** (the input, state or path that breaks)
 2. **Why was it written that way?** The spec was unclear, the plan missed a case, the `build`
@@ -48,7 +52,8 @@ Name the skill that should have caught it; `missed` in the record counts these.
 
 ## 3. Choose the controls
 
-Lock each lesson in with the strongest control that's practical, top first:
+Go through `lessons.md` and the defects you traced. Drop a lesson that turned out wrong, merge
+duplicates, and lock each one in with the strongest control that's practical, top first:
 
 1. **Prevent:** make the mistake impossible. A type, a database constraint, an API that can't
    be called wrongly, a shared helper every caller goes through.
@@ -63,7 +68,7 @@ check a reviewer has to remember is the weakest control. **Promote repeat offend
 scores.jsonl shows the same kind of defect or the same review check firing before, propose
 moving it up the ladder, and retire the review check the new test makes redundant.
 
-Then the other edits, following `.claude/skills/shipwise-retro/skill-writing.md`:
+Then the other edits, following `.claude/skills/shipwise/skill-writing.md`:
 
 - **A rejected or noisy finding** sharpens or removes the check that produced it (its rule ID is
   in findings.md; for a skill with no IDs, sharpen the passage behind it).
@@ -87,25 +92,39 @@ same area, propose adding it to `skills.ignore` in `shipwise/config.json`.
 
 ## 4. One approval
 
-Set status `review`. Show one message, and leave out any part that's empty:
+If there's nothing to approve (no lessons, no proposed edits, and your reading of the scores
+matches the self-score), don't stop: go straight to step 5. Otherwise set status `review`, and
+stop with a checkpoint in the shape set out in `.claude/skills/shipwise/checkpoint.md`. Leave
+out any part that's empty:
 
 ```
-**Changes made:** <what you changed from their feedback, one line each>
+## Task <N>: <title> · lessons to approve
 
-**Scores:** bugs 3 (I said 4: the empty state crashed) · the rest as I scored them
+**Done:** <what you changed from their feedback, one line each> · Reached you: 1 defect.
+<what>. Cause: <the three whys in one line>.
 
-**Reached you:** 1 defect. <what>. Cause: <the three whys in one line>.
+**Decisions for you:**
+1. **Your scores?** I read your feedback as bugs 3 (I said 4: the empty state crashed); the rest
+   as I scored them. Recommended: keep this reading.
+2. **<A proposed change that alters behaviour the user would notice>?** <What changes for whom.>
+   a. <option> (recommended): <what happens>
+   b. <option>: <what happens>
 
-**Proposed:**
-1. test: <file>: <what it checks>, so this fails the build from now on
-2. review-frontend: add FE-12 <the check>
-3. rubric, bugs 3: <the sharper anchor>
+**To approve:** every lesson from this task, from your feedback and from the run itself
+1. test: <file>: <what it checks> (the empty-state crash you found; fails the build from now on)
+2. review-frontend: add FE-12 <the check> (the reviewer flagged this as a gap)
+3. review-core: drop CORE-7 (it raised 3 findings that were all rejected)
+4. rubric, bugs 3: <the sharper anchor> (the scorer gave a 4 for this)
 
-Apply all? Or tell me which to skip or change, or correct a score.
+**Next steps:**
+1. Apply what you approve, record the scores and close Task <N>.
+2. Commit: `<type>: <subject>` for the task and its lessons (say "commit")
+3. Next: /shipwise <M>, "<title of the next unfinished task>"
 ```
 
-Then stop. Apply what the user accepts, and run any test you added. Every file is in the repo,
-so nothing else needs approving.
+Then stop. When the user replies, apply what they accept (anything they don't mention takes your
+recommendation), and run any test you added. Every file is in the repo, so nothing else needs
+approving.
 
 ## 5. Record and close
 
@@ -124,10 +143,14 @@ so nothing else needs approving.
    heading, write `Result: <what was done and why, in one or two sentences>`, plus at most three
    `- ` lines for decisions a later task needs (a person's call, a finding that changed the
    design). Leave out files, steps and verification: the code and git history have them.
+   Keep the task's `### Task <N>.<n>` stage entries below the checkboxes as they are.
 3. **Archive old tasks:** run `./shipwise/cli tasks --tidy`.
 4. **Delete the run folder.**
-5. **Commit if the repo asks for it.** If `shipwise/config.json` has `"commit": true`, follow
-   `shipwise/skills/commit/SKILL.md` to commit the task's changes, the skill and rubric edits,
-   tasks.md and scores.jsonl on the task branch. Never push.
-6. **End with at most three lines:** what changed in the skills, tests and rubric, and either the
-   commit you made or "Review the diff and commit when you're ready."
+5. **Commit if the repo asks for it, or the user said "commit".** If `shipwise/config.json` has
+   `"commit": true`, or the user chose the commit step, follow `shipwise/skills/commit/SKILL.md`
+   to commit the task's changes, the skill and rubric edits, tasks.md and scores.jsonl on the
+   task branch. Never push.
+6. **End with a short checkpoint:** **Done** in a line or two (what changed in the skills, tests
+   and rubric, and the commit if you made one), then **Next steps**: commit with a sample
+   message if you didn't, the next unfinished task in tasks.md as `/shipwise <M>`, and
+   anything the run left open.

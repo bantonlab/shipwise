@@ -10,3 +10,7 @@ Result: A sample. Finished tasks keep a line like this one, saying what was done
 
 - [x] First subtask
 - [x] Second subtask
+
+### Task 0.1: Review
+Extra stages that find something or change code are logged like this: what was found, what
+changed and why, and what was left alone and why.

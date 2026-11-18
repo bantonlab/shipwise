@@ -12,7 +12,7 @@ before the code (formats, ownership rules), then the imports:
 
 ```js
 /**
- * Reads what /shipwise and /shipwise-retro leave in a repo: run folders in progress and
+ * Reads what /shipwise leaves in a repo: run folders in progress and
  * scores.jsonl.
  */
 import fs from 'node:fs';

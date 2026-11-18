@@ -7,9 +7,9 @@
   tasks.md for the newest three and in `archive/` after that. If related work was done before,
   follow the decisions they record unless the new task says otherwise.
 - `/shipwise [N | "what to build"]` builds a task, reviews, tests and scores it with
-  fresh-context agents, and hands off. `/shipwise-retro` turns the user's feedback into
-  changes, tests and edits to this repo's skills (`shipwise/skills/`) and rubric
-  (`shipwise/rubric.md`).
+  fresh-context agents, and hands off. When the user replies, its retro turns their feedback
+  and the run's lessons into changes, tests and edits to this repo's skills (`shipwise/skills/`)
+  and rubric (`shipwise/rubric.md`).
 - Skills from gstack, pstack or other packs are used as they are, from where they're installed.
   Never edit them: `./shipwise/cli override <name>` copies one into `shipwise/skills/`, and the
   copy is what shipwise runs and edits from then on.

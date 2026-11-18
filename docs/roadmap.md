@@ -5,16 +5,21 @@
 - `/shipwise` conducts a task in the user's own session: build, fresh-context reviews (one
   `shipwise-reviewer` per review skill, picked by description), a fresh `shipwise-tester`, and a
   one-screen handoff.
-- `/shipwise-retro` turns the user's feedback into applied changes, scores and skill edits, and
-  writes the task's Result line.
+- **One command, start to close.** The retro is `/shipwise`'s last stage: the user's reply to the
+  handoff turns into applied changes, scores and skill edits, and the task's Result line.
+  `/shipwise N` picks up a stopped task at any stage. Lessons are gathered through the run
+  (`lessons.md`: review gaps, rejected findings, scorer finds, untested load paths, rules the
+  user states) and proposed together at the close. `"retro": false` turns the learning off.
+- **Checkpoints.** Every stop has the same shape: what was done, decisions with brief context
+  and a recommendation, anything to approve, and next steps with a sample commit message.
 - A Stop hook keeps a run going until it hands off or asks.
 - **Repo-owned skills and rubric.** `/shipwise-setup` builds the repo's own architecture, data, UI
-  and risk-area skills, and its rubric, from the starter framework. `/shipwise-retro` keeps sharpening
+  and risk-area skills, and its rubric, from the starter framework. The retro keeps sharpening
   them.
 - **Self-scoring with measured accuracy.** A fresh `shipwise-scorer` rates every run against the
-  rubric (spec, bugs, design, ui, data, tests) and the user corrects it in /shipwise-retro.
+  rubric (spec, bugs, design, ui, data, tests) and the user corrects it in the retro.
   `scores.jsonl` tracks the self-score gap per dimension and each review skill's precision
-  and recall, and /shipwise-retro sharpens an anchor when the gap is 2 or more, or leans the same way
+  and recall, and the retro sharpens an anchor when the gap is 2 or more, or leans the same way
   three retros running.
 - **Skills from other packs, in place.** Installed gstack, pstack and plugin skills are review
   candidates as they are; a same-named skill in `shipwise/skills/` overrides one
@@ -26,7 +31,7 @@
 - **A smaller user role.** A plan gate only for multi-phase work or real decisions; a retro with
   no questions and one approval list; commit on approval as a setting.
 - **`shipwise upgrade`** replaces shipwise's own files while unedited, keeping the repo's.
-- **Tasks archive themselves.** `shipwise tasks --tidy` (run by /shipwise and /shipwise-retro)
+- **Tasks archive themselves.** `shipwise tasks --tidy` (run by /shipwise)
   numbers new tasks and moves finished ones past the newest 3 into `archive/<n>-archive.md`.
 - `shipwise report`: a static page with runs in progress, the five measures, quality over
   time, and per-dimension and per-skill tables.
@@ -44,7 +49,7 @@
   as well as on live ones.
 - **`shipwise uninstall`:** remove exactly what `init` added.
 - **Claude Code plugin** as a second way in. The skills must stay in the repo's
-  `.claude/skills/` so `/shipwise-retro` can edit them, so the plugin would install them rather than
+  `.claude/skills/` so the retro can edit them, so the plugin would install them rather than
   serve them.
 
 ## Later

@@ -64,7 +64,7 @@ pick the same number.
   "carefully handles edge cases" can't.
 - **Name this repo's things:** the reference screens for `ui`, the boundaries for `design`, the
   deploy order for `data`.
-- **Sharpen the anchor the scorer misread.** When /shipwise-retro finds a gap between the scorer and
+- **Sharpen the anchor the scorer misread.** When the retro finds a gap between the scorer and
   the user, move the deciding evidence into the anchor the user's score points to. Don't add
   a new dimension for it.
 - **Keep the ids.** scores.jsonl and the report track each dimension by its id, so rename a

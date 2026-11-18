@@ -1,7 +1,7 @@
 # Rubric
 
 How this repo's work is scored, by the `shipwise-scorer` agent at the end of every /shipwise run and by
-you in /shipwise-retro. Each dimension is scored 1–5, or `n/a` when it doesn't apply. /shipwise-retro compares
+you in the retro. Each dimension is scored 1–5, or `n/a` when it doesn't apply. The retro compares
 the two scores and sharpens an anchor whenever the scorer and you disagree, so this file
 gets more accurate with use. Keep each dimension's id: scores.jsonl and the report use it.
 

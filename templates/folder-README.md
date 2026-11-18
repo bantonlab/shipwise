@@ -3,7 +3,7 @@
 This folder holds what makes shipwise this repo's own: its skills, its rubric, its task lists,
 and the scores that show how accurate its reviews and self-scores are. shipwise's commands,
 agents and Stop hook are in `.claude/` (`shipwise upgrade` keeps them current). Everything in
-this folder belongs to the repo and is sharpened by every `/shipwise-retro`.
+this folder belongs to the repo and is sharpened by the retro that closes every task.
 
 ```
 shipwise/
@@ -35,7 +35,7 @@ who don't have it get it fetched.
 1. Add a task at the top of your `tasks.md`, or run `/shipwise "what to build"`.
 2. `/shipwise` plans and builds. It stops for your approval only for multi-phase work or
    decisions the code can't settle. Fresh-context agents then review, test and score the change.
-3. You test it and say how it went. `/shipwise-retro` traces anything that reached you to its
+3. You test it and say how it went. The retro, the last stage of `/shipwise`, traces anything that reached you to its
    cause, proposes the strongest fix (a type or test first, a review check last), and applies
    what you approve in one go.
 

@@ -1,7 +1,7 @@
 {
   "name": "shipwise",
   "version": "0.3.0",
-  "description": "Claude Code skills that take a task from spec to a tested, reviewed change: /shipwise builds it with fresh-context reviews and tests, /shipwise-retro turns your feedback into better skills.",
+  "description": "Claude Code skills that take a task from spec to a tested, reviewed change: /shipwise builds it with fresh-context reviews and tests, then turns your feedback into better skills.",
   "type": "module",
   "bin": {
     "shipwise": "bin/shipwise.js"

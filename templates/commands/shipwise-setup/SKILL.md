@@ -10,7 +10,7 @@ disable-model-invocation: true
 and the repo's starter skills in `shipwise/skills/`, a rubric in `shipwise/rubric.md`, settings in
 `shipwise/config.json`, and an `## shipwise` section in CLAUDE.md. Your job is to
 turn the framework into this repo's own skills and rubric: specific to its architecture, data,
-UI and risks, and committed with it, so /shipwise-retro can keep sharpening them. Git is the safety
+UI and risks, and committed with it, so the retro that closes each task can keep sharpening them. Git is the safety
 net: the user reviews the diff, so never commit.
 
 ## Rules
@@ -19,7 +19,7 @@ net: the user reviews the diff, so never commit.
   Editing or moving anything that existed before init needs the user's yes.
 - **One home per rule.** CLAUDE.md holds what all work needs. A review skill holds checks only
   its area needs, and *points to* building rules in CLAUDE.md rather than copying them.
-- **Specific beats complete.** Follow `.claude/skills/shipwise-retro/skill-writing.md`. Every check names
+- **Specific beats complete.** Follow `.claude/skills/shipwise/skill-writing.md`. Every check names
   real paths, helpers, components, tables or commands. Keep a generic framework check only if
   this repo has a history of getting it wrong. Otherwise delete it, because the model already
   knows it.
@@ -41,8 +41,10 @@ net: the user reviews the diff, so never commit.
      to end, if one exists
    - the skills already on this machine: `./shipwise/cli skills` lists the ones /shipwise can
      use (gstack, pstack, plugins, `.claude/skills/`)
-2. **Ask once.** Using AskUserQuestion if it's available, ask only what the repo can't tell
-   you, each question with your best guess:
+2. **Ask once,** as one checkpoint (the shape in `.claude/skills/shipwise/checkpoint.md`), or
+   with AskUserQuestion if it's available. **Done** says what you found in a few lines (stack,
+   layout, data, UI, tests, the skills already installed). **Decisions for you** asks only what
+   the repo can't tell you, each with brief context and your best guess as the recommendation:
    - deployment facts (how many instances, shared state, environments)
    - whether your list of load paths is right
    - the areas that always deserve a person's look, and recurring mistakes the history doesn't show
@@ -79,9 +81,11 @@ net: the user reviews the diff, so never commit.
    (`<flow>: <entry point> → <test>`, or "no test yet"). In `shipwise/config.json`, set
    `commit` from the user's answer. For a load path with no test, add a task to tasks.md to
    write one.
-7. **Finish** with at most five lines: the skills you built or added, what you deleted, how you
-   tailored the rubric, and anything you couldn't place. Then: "Review the diff, commit it,
-   then try `/shipwise` on a small task."
+7. **Finish with a checkpoint.** **Done:** the skills you built or added, what you deleted, how
+   you tailored the rubric, the load paths, and anything you couldn't place, in at most five
+   lines. **Next steps:** review the diff; commit it (`chore: set up shipwise for this repo`,
+   say "commit"); then try `/shipwise` on a small task, suggesting one from the repo if you saw
+   a good candidate.
 
 ## Rerunning
 

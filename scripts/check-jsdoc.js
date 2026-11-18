@@ -24,6 +24,15 @@ const DIRS = ['bin', 'lib', 'scripts', 'templates/hooks', 'test'];
 const EXTENSIONS = new Set(['.js', '.mjs']);
 
 /**
+ * A named function found in the syntax tree.
+ *
+ * @typedef {object} NamedFunction
+ * @property {ts.SignatureDeclaration} fn - The function itself.
+ * @property {ts.Node} docHost - The node its JSDoc attaches to (the declaration).
+ * @property {string} name - Its name.
+ */
+
+/**
  * Every JavaScript file the check covers, relative to the repo root.
  *
  * @returns {string[]} The file paths, sorted.
@@ -44,7 +53,7 @@ function sourceFiles() {
  * isn't a named function.
  *
  * @param {ts.Node} node - Any node in the syntax tree.
- * @returns {{ fn: ts.SignatureDeclaration, docHost: ts.Node, name: string } | null} The function, or null.
+ * @returns {NamedFunction | null} The function, or null.
  */
 function namedFunction(node) {
   if (ts.isFunctionDeclaration(node) && node.name) {
@@ -122,7 +131,7 @@ function checkFile(file) {
   /**
    * Checks a named function's JSDoc block.
    *
-   * @param {{ fn: ts.SignatureDeclaration, docHost: ts.Node, name: string }} found - The function.
+   * @param {NamedFunction} found - The function.
    */
   const checkFunction = ({ fn, docHost, name }) => {
     const docs = ts.getJSDocCommentsAndTags(docHost).filter(ts.isJSDoc);
@@ -131,8 +140,12 @@ function checkFile(file) {
       report(docHost, `${name}: needs a JSDoc block`);
       return;
     }
-    if (!doc.getText(source).startsWith('/**\n')) report(docHost, `${name}: JSDoc should be a multiline block`);
-    if (!ts.getTextOfJSDocComment(doc.comment)?.trim()) report(docHost, `${name}: JSDoc needs a summary line`);
+    if (!doc.getText(source).startsWith('/**\n')) {
+      report(docHost, `${name}: JSDoc should be a multiline block`);
+    }
+    if (!ts.getTextOfJSDocComment(doc.comment)?.trim()) {
+      report(docHost, `${name}: JSDoc needs a summary line`);
+    }
 
     const tags = doc.tags ?? [];
     const params = tags
@@ -142,12 +155,17 @@ function checkFile(file) {
       const tag = ts.isIdentifier(param.name)
         ? params.find((t) => t.name.getText(source) === param.name.getText(source))
         : params[i];
-      if (!tag) report(param, `${name}: no @param for ${param.name.getText(source)}`);
-      else if (!tag.typeExpression) report(tag, `${name}: @param ${tag.name.getText(source)} needs a type`);
+      if (!tag) {
+        report(param, `${name}: no @param for ${param.name.getText(source)}`);
+      } else if (!tag.typeExpression) {
+        report(tag, `${name}: @param ${tag.name.getText(source)} needs a type`);
+      }
     });
 
     const returns = tags.flatMap((tag) => (ts.isJSDocReturnTag(tag) ? [tag] : []))[0];
-    if (returnsValue(fn) && !returns) report(docHost, `${name}: returns a value but has no @returns`);
+    if (returnsValue(fn) && !returns) {
+      report(docHost, `${name}: returns a value but has no @returns`);
+    }
     if (returns && !returns.typeExpression) report(returns, `${name}: @returns needs a type`);
   };
 
@@ -161,7 +179,9 @@ function checkFile(file) {
 
     const line = text.slice(0, match.index).split('\n').length;
     if (count > 1) problems.push(`${file}:${line}: put each @typedef in its own JSDoc block`);
-    if (!block.startsWith('/**\n')) problems.push(`${file}:${line}: @typedef JSDoc should be a multiline block`);
+    if (!block.startsWith('/**\n')) {
+      problems.push(`${file}:${line}: @typedef JSDoc should be a multiline block`);
+    }
   }
 
   return problems;

@@ -1,9 +1,9 @@
 ---
 name: build
-description: Implement planned tasks the way a careful maintainer would: think first, smallest correct change, verified. Used by Build and fix steps.
+description: Implement planned tasks the way a careful maintainer would: think first, smallest correct change, verified. Used by /shipwise to build and to fix review findings.
 ---
 
-Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.
+Starting point from shipwise. Fill in "This repo" for this codebase, then delete this line.
 
 - Before coding, state the success criteria and your assumptions. If two readings of a task exist, pick the conventional one and say so; if it's unclear what to build, report blocked.
 - Write the feature as 3–5 plain sentences (who acts, what triggers it, what's checked) and build exactly that. Every extra path needs a stated need.

@@ -1,17 +1,15 @@
 {
-  "name": "sgb-orchestrator",
-  "version": "0.1.0",
-  "description": "Runs the tasks in your repo's task list through workflows of Claude Code steps (skills, commands, fresh-context reviews, parallel steps and human gates) that you edit in a local dashboard.",
+  "name": "shipwise",
+  "version": "0.3.0",
+  "description": "Claude Code skills that take a task from spec to a tested, reviewed change: /shipwise builds it with fresh-context reviews and tests, /shipwise-retro turns your feedback into better skills.",
   "type": "module",
   "bin": {
-    "sgb": "engine/sgb.js"
+    "shipwise": "bin/shipwise.js"
   },
   "files": [
-    "engine",
-    "setup",
+    "bin",
+    "lib",
     "templates",
-    "dashboard/server.js",
-    "dashboard/dist",
     "LICENSE"
   ],
   "engines": {
@@ -19,33 +17,20 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "build:ui": "vite build --config dashboard/ui/vite.config.js",
-    "check:ui": "node scripts/check-dist.js",
-    "dev:ui": "vite --config dashboard/ui/vite.config.js",
     "typecheck": "tsc -p jsconfig.json",
-    "check": "npm run typecheck && npm test && npm run check:ui",
-    "build:ui:docker": "docker build --target ui-dist --output dashboard/dist .",
-    "build:image": "docker build -t sgb-orchestrator:dev ."
+    "check": "npm run typecheck && npm run jsdoc && npm test",
+    "jsdoc": "node scripts/check-jsdoc.js"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bantonlab/sgb-orchestrator.git"
+    "url": "git+https://github.com/bantonlab/shipwise.git"
   },
-  "sgb": {
-    "source": "github:bantonlab/sgb-orchestrator"
+  "shipwise": {
+    "source": "github:bantonlab/shipwise"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
-    "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.0",
-    "@xyflow/react": "12.12.1",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "react-markdown": "10.1.0",
-    "remark-gfm": "4.0.1",
-    "typescript": "5.9.3",
-    "vite": "8.3.8"
+    "typescript": "5.9.3"
   }
 }

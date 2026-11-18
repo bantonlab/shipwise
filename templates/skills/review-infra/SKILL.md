@@ -3,7 +3,7 @@ name: review-infra
 description: Review deploy, CI, container and runtime config changes.
 ---
 
-Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.
+Starting point from shipwise. Fill in "This repo" for this codebase, then delete this line.
 
 - INFRA-01 No in-process state shared across requests; caches and locks use the shared mechanism.
 - INFRA-02 Cron and leader-only work runs once, not once per instance.

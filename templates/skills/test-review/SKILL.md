@@ -1,9 +1,9 @@
 ---
 name: test-review
-description: Review the tests in a change for value, spec coverage and flakiness, and flag worthless ones for deletion. Used by a fresh reviewer.
+description: Review the tests in a change for value, spec coverage and flakiness, and flag worthless ones for deletion. Use when a change adds or edits tests.
 ---
 
-Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.
+Starting point from shipwise. Fill in "This repo" for this codebase, then delete this line.
 
 - TEST-01 Each important requirement has a test that fails if it breaks.
 - TEST-02 Flag for deletion tests that only: assert a constant equals its own literal; list fields that exist in a schema; grep a text for a phrase written in that same text; check type or "is defined" with no behaviour; repeat another test's assertion.

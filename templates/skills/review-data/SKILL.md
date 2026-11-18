@@ -3,7 +3,7 @@ name: review-data
 description: Review schema, migration and query changes for safety, indexes, integrity and privacy.
 ---
 
-Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.
+Starting point from shipwise. Fill in "This repo" for this codebase, then delete this line.
 
 - DATA-01 Names, keys, timestamps and soft deletes follow the schema conventions; read existing migrations first.
 - DATA-02 Migrations are zero-downtime: expand, migrate, contract; no long locks on large tables.

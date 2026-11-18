@@ -3,7 +3,7 @@ name: review-frontend
 description: Review UI changes for user experience, design system use, states, accessibility, i18n and client performance.
 ---
 
-Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.
+Starting point from shipwise. Fill in "This repo" for this codebase, then delete this line.
 
 - FE-01 Walk through it as the person using it: where they came from, their next action. Flag hesitation, guessing, surprise, lost work or copy that sounds like software talking.
 - FE-02 Defaults are already right; a failure tells the person what to do next.

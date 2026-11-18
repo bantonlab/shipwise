@@ -1,15 +1,12 @@
 # Tasks
 
-<!-- Add your next tasks as checkboxes under "## Next" and run `sgb run`: they become a
-     numbered task and run. An empty "- [ ]" is ignored.
-     Or add a "## Task: title" section above the others (newest first) and run `sgb run N`.
-     Task 0 is a sample; it never runs. -->
-
-## Next
-
-- [ ]
+<!-- Newest first. Add a "## Task: title" section at the top with a "- [ ]" checkbox per
+     subtask (the number is filled in when it runs), then run /shipwise in Claude Code.
+     Or skip this file: /shipwise "what to build" adds the task for you. -->
 
 ## Task 0: Sample task
 
-- [ ] First subtask
-- [ ] Second subtask
+Result: A sample. Finished tasks keep a line like this one, saying what was done and why.
+
+- [x] First subtask
+- [x] Second subtask

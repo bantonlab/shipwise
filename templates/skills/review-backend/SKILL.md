@@ -3,7 +3,7 @@ name: review-backend
 description: Review server changes for layering, access control, queries, concurrency, scaling and error contracts.
 ---
 
-Starting point from sgb-orchestrator. Fill in "This repo" for this codebase, then delete this line.
+Starting point from shipwise. Fill in "This repo" for this codebase, then delete this line.
 
 - BE-01 Layering holds: handlers call services, services call data modules, never the database directly.
 - BE-02 Access checks only read. A permission function never creates rows; checks run in parallel and a find-then-create races into duplicates.

@@ -1,44 +1,43 @@
-# sgb-orchestrator (Spec-Gated Build)
+# shipwise
 
-This folder holds this repo's AI build pipeline: the configuration, which is shared, and
-each person's tasks, which are per user. The tool itself isn't in the repo. `sgb.json`
-says where it comes from.
+This folder holds what makes shipwise this repo's own: its skills, its rubric, its task lists,
+and the scores that show how accurate its reviews and self-scores are. shipwise's commands,
+agents and Stop hook are in `.claude/` (`shipwise upgrade` keeps them current). Everything in
+this folder belongs to the repo and is sharpened by every `/shipwise-retro`.
 
 ```
-sgb-orchestrator/
-  sgb                 # CLI wrapper: ./sgb-orchestrator/sgb <command>
-  sgb.json            # tool version and source
-  config.json         # shared: test command, tools, models, limits, task archiving
-  workflows/          # shared: the steps and arrows tasks run through
-  setup/              # setup's migration plan, and archived originals of files it changed
+shipwise/
+  skills/           the repo's skills: build, plan, review-*, test-*, commit, and its overrides
+                    of pack skills (with .origin.json saying what each overrides)
+  rubric.md         what good work means here: dimensions with 1/3/5 anchors
+  config.json       commit on approval (default off), task archiving, skills to ignore
+  packs.json        packs the repo relies on, so teammates get them (shipwise import)
+  scores.jsonl      one line per retro: both scores, findings and misses per skill,
+                    defects that reached you, and the controls and edits made
   tasks/
-    <git-user-name>/  # one folder per person
-      tasks.md        # "## Task N: title" with checkboxes, newest first
-      archive/        # older tasks (past the newest 3), newest first
-      specs/          # longer specs the tasks link to
-      runs/task-N/    # state, logs and feedback while Task N runs; deleted when it's done
-  local/              # per-machine settings (gitignored)
+    <git-user-name>/  one folder per person: tasks.md, archive/, specs/, runs/
+  cli               ./shipwise/cli skills | override | import | tasks | status | report | upgrade | doctor
+  version.json      the shipwise version, and hashes of its files for upgrade
+  local/            the report, fetched packs and upgrade leftovers (gitignored)
 ```
 
-Shared skills live in `.claude/skills/`. The pipeline's rules are in CLAUDE.md.
+## Skills from gstack, pstack and other packs
 
-The task lists are the repo's memory: each finished task has a `Result:` line under its
-heading saying what was done and why, with the reasons behind it. Workflow steps can look
-there when they think related work was done before, and so can you.
+/shipwise uses the review skills already installed on your machine as they are, next to the
+repo's own. A skill in `skills/` with the same name overrides one from a pack:
+`./shipwise/cli override review` copies gstack's `review` here, and from then on shipwise runs
+and edits the copy. The original is never changed, and `./shipwise/cli skills` tells you when it
+has moved on since. `./shipwise/cli import gstack` records a pack in `packs.json` so teammates
+who don't have it get it fetched.
 
-## Commands
+## How work flows
 
-| Command | What it does |
-|---|---|
-| `sgb new "<title>"` | Add a task at the top of your tasks.md (or write it there yourself) |
-| `sgb run [N] [--set key=value]` | Run or resume Task N (default: the newest), optionally with run inputs. It waits for you only at the gates the task needs. |
-| `sgb status [--all]` | Your tasks (or everyone's) and what each is waiting on |
-| `sgb approve <N> [--run]` | Approve where Task N waits, for example your review |
-| `sgb changes <N> "<note>"` | Request changes; the note becomes a checkbox under the task |
-| `sgb choose <N> <choice> ["<note>"]` | Pick one of the choices of the gate where Task N waits |
-| `sgb qa <N> "<issue>"` | Add a QA issue |
-| `sgb archive` | Move tasks past the newest 3 to archive/ (new and run do this too) |
-| `sgb setup` | Rerun the setup agent after the repo changes |
-| `sgb doctor` | Check the install |
+1. Add a task at the top of your `tasks.md`, or run `/shipwise "what to build"`.
+2. `/shipwise` plans and builds. It stops for your approval only for multi-phase work or
+   decisions the code can't settle. Fresh-context agents then review, test and score the change.
+3. You test it and say how it went. `/shipwise-retro` traces anything that reached you to its
+   cause, proposes the strongest fix (a type or test first, a review check last), and applies
+   what you approve in one go.
 
-Your folder name comes from `git config user.name`. Set `SGB_USER` to override it.
+Each finished task keeps a `Result:` line saying what was done and why, so the task list is
+the repo's memory. Finished tasks past the newest three move to `archive/` on their own.

@@ -18,7 +18,10 @@ const { BaseEdge, EdgeLabelRenderer, getSmoothStepPath } = xyflow;
  * @typedef {object} HandleProps
  * @property {'source' | 'target'} type - Its type; with loose connections, either end works.
  * @property {any} position - The side it's on.
- * @property {string} [id] - Its id: the side's name.
+ * @property {string} [id] - Its id: the side's name, or out:<outcome> for a branch tab.
+ * @property {string} [className] - More classes.
+ * @property {string} [title] - Its tooltip.
+ * @property {import('react').ReactNode} [children] - What it shows.
  */
 const Handle = /** @type {import('react').FC<HandleProps>} */ (/** @type {any} */ (xyflow).Handle);
 
@@ -77,7 +80,7 @@ function details(node, byId) {
         <div className="flex flex-wrap gap-1">
           <span className={cx(chip, context === 'continue' && 'border-accent/30 text-accent bg-accent-soft')}>{label}</span>
           {node.skill && <span className={chip}>{node.skill}</span>}
-          {node.decides && <span className={chip}>decides</span>}
+          {node.decides && <span className={chip}>pass/fail</span>}
         </div>
       );
     }
@@ -177,12 +180,13 @@ function StateIcon({ state }) {
  * A node on the canvas.
  *
  * @param {object} props - React Flow's props.
- * @param {any} props.data - { node, byId, problems?, state?, visits? }.
+ * @param {any} props.data - { node, byId, problems?, state?, visits?, branches? }; branches are
+ *   the outcomes to offer as tabs to drag from, in the editor only.
  * @param {boolean} [props.selected] - Whether it's selected.
  * @returns {import('react').ReactNode} The card.
  */
 export function FlowNodeCard({ data, selected }) {
-  const { node, byId, problems, state, visits } = data;
+  const { node, byId, problems, state, visits, branches } = data;
   const meta = KIND_META[node.kind] ?? KIND_META.agent;
   const Icon = meta.icon;
   const compact = node.kind === 'start' || node.kind === 'end';
@@ -224,6 +228,22 @@ export function FlowNodeCard({ data, selected }) {
           {details(node, byId)}
         </div>
       </div>
+      {branches?.length > 0 && (
+        <div className="absolute -bottom-2.5 right-3 flex gap-1">
+          {branches.map((/** @type {string} */ outcome) => (
+            <Handle
+              key={outcome}
+              type="source"
+              id={`out:${outcome}`}
+              position="bottom"
+              className={`outcome-handle outcome-${outcome}`}
+              title={`Drag to the step to take on ${outcome}`}
+            >
+              {outcome}
+            </Handle>
+          ))}
+        </div>
+      )}
       {visits > 1 && (
         <span className="absolute -right-2 -top-2 rounded-full border border-border bg-panel px-1.5 text-[10.5px] font-semibold text-muted shadow-[var(--shadow)]">
           ×{visits}

@@ -1,20 +1,25 @@
 /**
  * The Workflows tab: the repo's workflows on the left, the selected one on a canvas, and the
- * inspector on the right. Drag node kinds from the palette onto the canvas, and drag from a
- * node's side to another node to connect them.
+ * inspector on the right. Drag node kinds from the palette onto the canvas, drag from a
+ * node's side (or its pass, fail, approved or changes tab) to another node to connect them,
+ * and right-click the canvas, a node or a transition for what you can do there.
  */
 import {
   Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, ReactFlowProvider, useEdgesState,
   useNodesState, useReactFlow,
 } from '@xyflow/react';
 import {
-  AlertTriangle, CheckCircle2, FileCode2, GitBranch, Plus, Save, Workflow,
+  AlertTriangle, Check, CheckCircle2, Copy, CornerDownRight, FileCode2, GitBranch, Maximize, Plus, Save, Trash2, Workflow,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EDGE_TYPES, KIND_META, NODE_TYPES, frame, toRfEdges, toRfNodes } from '../components/canvas.jsx';
+import { ContextMenu } from '../components/context-menu.jsx';
 import { EdgeInspector, FlowSettings, NodeInspector } from '../components/inspector.jsx';
 import { Button, CopyCommand, Empty, Input, Textarea } from '../components/ui.jsx';
-import { freeId, newNode, nextOutcome, problemsOf, starterFlow } from '../flow.js';
+import {
+  addAfter, copyOf, freeBranches, freeId, freeSpot, insertOnEdge, newNode, nextOutcome, nodeAfter, outcomesFor, problemsOf,
+  starterFlow,
+} from '../flow.js';
 import { api, cx, messageOf } from '../lib.js';
 
 const PALETTE = ['agent', 'parallel', 'command', 'gate', 'end'];
@@ -187,6 +192,8 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
   const [selection, setSelection] = useState(/** @type {{ type: 'node' | 'edge', id: string } | null} */ (null));
   const [error, setError] = useState('');
   const [showProblems, setShowProblems] = useState(false);
+  const [menu, setMenu] = useState(/** @type {{ at: { x: number, y: number }, items: import('../components/context-menu.jsx').MenuItem[] } | null} */ (null));
+  const closeMenu = useCallback(() => setMenu(null), []);
   const [nodes, setNodes, onNodesChange] = useNodesState(/** @type {any[]} */ ([]));
   const [edges, setEdges, onEdgesChange] = useEdgesState(/** @type {any[]} */ ([]));
   const { screenToFlowPosition, setViewport } = useReactFlow();
@@ -218,7 +225,10 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
     const all = [...check.errors, ...check.warnings];
     setNodes((prev) => {
       const old = new Map(prev.map((node) => [node.id, node]));
-      return toRfNodes(draft, (node) => ({ problems: problemsOf(node, check.errors).length })).map((node) => {
+      return toRfNodes(draft, (node) => ({
+        problems: problemsOf(node, check.errors).length,
+        branches: freeBranches(draft, node),
+      })).map((node) => {
         const before = old.get(node.id);
         return {
           ...before,
@@ -308,11 +318,8 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
   const addNode = (kind, point, free = false) => {
     const at = screenToFlowPosition(point);
     const width = kind === 'end' ? 200 : 260;
-    const spot = { x: at.x - width / 2, y: at.y - 30 };
-    while (free && draft.nodes.some((/** @type {any} */ n) => Math.abs((n.x ?? 0) - spot.x) < 280 && Math.abs((n.y ?? 0) - spot.y) < 110)) {
-      spot.x += 300;
-    }
-    const node = newNode(draft, kind, spot);
+    const centered = { x: at.x - width / 2, y: at.y - 30 };
+    const node = newNode(draft, kind, free ? freeSpot(draft, centered) : centered);
     update((flow) => { flow.nodes.push(node); });
     setSelection({ type: 'node', id: node.id });
   };
@@ -325,6 +332,142 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
   const addAtCenter = (kind) => {
     const box = wrapper.current?.getBoundingClientRect();
     if (box) addNode(kind, { x: box.left + box.width / 2, y: box.top + box.height / 2 }, true);
+  };
+
+  /**
+   * Deletes a node and its edges.
+   *
+   * @param {string} id - The node.
+   */
+  const removeNode = (id) => {
+    update((flow) => {
+      flow.nodes = flow.nodes.filter((/** @type {any} */ n) => n.id !== id);
+      flow.edges = flow.edges.filter((/** @type {any} */ e) => e.from !== id && e.to !== id);
+    });
+    setSelection(null);
+  };
+
+  /**
+   * Deletes an edge.
+   *
+   * @param {string} id - The edge.
+   */
+  const removeEdge = (id) => {
+    update((flow) => { flow.edges = flow.edges.filter((/** @type {any} */ e) => e.id !== id); });
+    setSelection(null);
+  };
+
+  /**
+   * Adds a node and selects it.
+   *
+   * @param {any} node - The node, from newNode.
+   * @param {(flow: any) => void} place - Puts it in the flow, with any edges it needs.
+   */
+  const addWith = (node, place) => {
+    update(place);
+    setSelection({ type: 'node', id: node.id });
+  };
+
+  /**
+   * The menu for a right-click on the empty canvas: add a node there, or frame the workflow.
+   *
+   * @param {{ x: number, y: number }} point - Where, on the screen.
+   * @returns {import('../components/context-menu.jsx').MenuItem[]} Its items.
+   */
+  const paneMenu = (point) => [
+    { heading: 'Add here' },
+    ...PALETTE.map((kind) => ({ label: KIND_META[kind].label, icon: KIND_META[kind].icon, onSelect: () => addNode(kind, point) })),
+    'divider',
+    { label: 'Fit the workflow in view', icon: Maximize, onSelect: () => frame(draft, wrapper.current, setViewport) },
+  ];
+
+  /**
+   * The menu for a right-click on a node: add a step after it, continue its agent, duplicate or
+   * delete it.
+   *
+   * @param {any} node - The node.
+   * @returns {import('../components/context-menu.jsx').MenuItem[]} Its items.
+   */
+  const nodeMenu = (node) => {
+    const on = nextOutcome(draft, node);
+    /** @type {import('../components/context-menu.jsx').MenuItem[]} */
+    const items = [];
+    if (node.kind !== 'end') {
+      items.push({ heading: on ? `Add after, on ${on}` : 'Add after' });
+      for (const kind of PALETTE) {
+        items.push({
+          label: KIND_META[kind].label,
+          icon: KIND_META[kind].icon,
+          disabled: !on,
+          hint: on ? undefined : 'Every outcome of this node already has an edge.',
+          onSelect: () => {
+            const added = nodeAfter(draft, node, kind);
+            addWith(added, (flow) => addAfter(flow, node.id, added));
+          },
+        });
+      }
+    }
+    if (node.kind === 'agent') {
+      items.push('divider', {
+        label: 'Continue this agent in a new step',
+        icon: CornerDownRight,
+        disabled: !on,
+        hint: 'A new agent step that picks up where this one left off, with everything it read and did.',
+        onSelect: () => {
+          const added = { ...nodeAfter(draft, node, 'agent'), title: `Continue ${node.title || node.id}`, context: 'continue', from: node.id };
+          addWith(added, (flow) => addAfter(flow, node.id, added));
+        },
+      });
+    }
+    if (node.kind !== 'start') {
+      items.push(
+        'divider',
+        {
+          label: 'Duplicate',
+          icon: Copy,
+          onSelect: () => {
+            const copy = copyOf(draft, node);
+            addWith(copy, (flow) => { flow.nodes.push(copy); });
+          },
+        },
+        { label: 'Delete', icon: Trash2, danger: true, onSelect: () => removeNode(node.id) },
+      );
+    }
+    return items;
+  };
+
+  /**
+   * The menu for a right-click on an edge: change when it's taken, put a step in its middle, or
+   * delete it.
+   *
+   * @param {any} edge - The edge.
+   * @returns {import('../components/context-menu.jsx').MenuItem[]} Its items.
+   */
+  const edgeMenu = (edge) => {
+    const from = draft.nodes.find((/** @type {any} */ n) => n.id === edge.from);
+    const outcomes = outcomesFor(from);
+    return [
+      { heading: 'Taken on' },
+      ...(outcomes.includes(edge.on) ? outcomes : [edge.on, ...outcomes]).map((outcome) => ({
+        label: outcome,
+        icon: outcome === edge.on ? Check : undefined,
+        onSelect: () => update((flow) => { flow.edges.find((/** @type {any} */ e) => e.id === edge.id).on = outcome; }),
+      })),
+      { heading: 'Insert a step here' },
+      ...PALETTE.filter((kind) => kind !== 'end').map((kind) => ({
+        label: KIND_META[kind].label,
+        icon: KIND_META[kind].icon,
+        onSelect: () => {
+          const source = draft.nodes.find((/** @type {any} */ n) => n.id === edge.from);
+          const target = draft.nodes.find((/** @type {any} */ n) => n.id === edge.to);
+          const middle = { x: ((source?.x ?? 0) + (target?.x ?? 0)) / 2 + 300, y: ((source?.y ?? 0) + (target?.y ?? 0)) / 2 };
+          const added = newNode(draft, kind, freeSpot(draft, middle));
+          addWith(added, (flow) => insertOnEdge(flow, edge.id, added));
+        },
+      })),
+      'divider',
+      { label: 'Delete transition', icon: Trash2, danger: true, onSelect: () => removeEdge(edge.id) },
+    ];
   };
 
   /**
@@ -419,6 +562,26 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
             onNodeClick={(_event, node) => setSelection({ type: 'node', id: node.id })}
             onEdgeClick={(_event, edge) => setSelection({ type: 'edge', id: edge.id })}
             onPaneClick={() => { setSelection(null); setShowProblems(false); }}
+            onPaneContextMenu={(event) => {
+              event.preventDefault();
+              const at = { x: event.clientX, y: event.clientY };
+              setMenu({ at, items: paneMenu(at) });
+            }}
+            onNodeContextMenu={(event, rfNode) => {
+              event.preventDefault();
+              const node = draft.nodes.find((/** @type {any} */ n) => n.id === rfNode.id);
+              if (!node) return;
+              setSelection({ type: 'node', id: node.id });
+              setMenu({ at: { x: event.clientX, y: event.clientY }, items: nodeMenu(node) });
+            }}
+            onEdgeContextMenu={(event, rfEdge) => {
+              event.preventDefault();
+              const edge = draft.edges.find((/** @type {any} */ e) => e.id === rfEdge.id);
+              if (!edge) return;
+              setSelection({ type: 'edge', id: edge.id });
+              setMenu({ at: { x: event.clientX, y: event.clientY }, items: edgeMenu(edge) });
+            }}
+            onMoveStart={closeMenu}
             onNodesDelete={(deleted) => update((flow) => {
               const ids = new Set(deleted.map((node) => node.id));
               flow.nodes = flow.nodes.filter((/** @type {any} */ n) => !ids.has(n.id));
@@ -430,9 +593,11 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
               flow.edges = flow.edges.filter((/** @type {any} */ e) => !ids.has(e.id));
               setSelection(null);
             })}
-            onConnect={({ source, target }) => {
+            onConnect={({ source, sourceHandle, target }) => {
               const from = draft.nodes.find((/** @type {any} */ n) => n.id === source);
-              const on = nextOutcome(draft, from);
+              // a drag from a card's pass, fail, approved or changes tab makes that edge
+              const tab = sourceHandle?.startsWith('out:') ? sourceHandle.slice(4) : null;
+              const on = tab ? (freeBranches(draft, from).includes(tab) ? tab : null) : nextOutcome(draft, from);
               if (!target || source === target) return;
               if (!on) {
                 setError(`"${from?.title ?? source}" has no outcome left to connect. Select one of its transitions to change or delete it.`);
@@ -462,6 +627,7 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
             />
           </ReactFlow>
           <Palette onAdd={addAtCenter} />
+          {menu && <ContextMenu at={menu.at} items={menu.items} onClose={closeMenu} />}
         </div>
       </div>
       <aside className="w-[380px] shrink-0 overflow-y-auto overflow-x-hidden border-l border-border bg-panel">
@@ -474,11 +640,7 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
             catalog={catalog}
             problems={problemsOf(selectedNode, check.errors)}
             update={(fn) => update((flow) => fn(flow.nodes.find((/** @type {any} */ n) => n.id === selectedNode.id)))}
-            remove={() => update((flow) => {
-              flow.nodes = flow.nodes.filter((/** @type {any} */ n) => n.id !== selectedNode.id);
-              flow.edges = flow.edges.filter((/** @type {any} */ e) => e.from !== selectedNode.id && e.to !== selectedNode.id);
-              setSelection(null);
-            })}
+            remove={() => removeNode(selectedNode.id)}
           />
         )}
         {selectedEdge && (
@@ -487,7 +649,7 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
             flow={draft}
             edge={selectedEdge}
             update={(fn) => update((flow) => fn(flow.edges.find((/** @type {any} */ e) => e.id === selectedEdge.id)))}
-            remove={() => update((flow) => { flow.edges = flow.edges.filter((/** @type {any} */ e) => e.id !== selectedEdge.id); setSelection(null); })}
+            remove={() => removeEdge(selectedEdge.id)}
           />
         )}
         {!selectedNode && !selectedEdge && (

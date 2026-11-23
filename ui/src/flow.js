@@ -51,20 +51,94 @@ export function upstream(flow, id) {
 }
 
 /**
- * The placeholders a node's texts can use: the task, the args, and earlier nodes' fields.
+ * The nodes a run can reach from its start without passing through a node: the ones that may
+ * have run by the first time that node does.
+ *
+ * @param {any} flow - The flow.
+ * @param {string} avoid - The node not to pass through.
+ * @returns {Set<string>} Their ids.
+ */
+function reachableAvoiding(flow, avoid) {
+  const start = flow.nodes.find((/** @type {any} */ n) => n.kind === 'start');
+  const seen = new Set(start && start.id !== avoid ? [start.id] : []);
+  const queue = [...seen];
+  while (queue.length) {
+    const at = queue.shift();
+    for (const edge of flow.edges) {
+      if (edge.from !== at || edge.to === avoid || seen.has(edge.to)) continue;
+      seen.add(edge.to);
+      queue.push(edge.to);
+    }
+  }
+
+  return seen;
+}
+
+/** What each built-in output field holds. */
+const BUILT_IN_HINTS = /** @type {Record<string, Record<string, string>>} */ ({
+  agent: { summary: 'What it did and found, in a few lines. Every agent returns one.' },
+  parallel: {
+    results: "Each of its agents' outputs.",
+    confirmed: 'The findings its skeptics confirmed.',
+  },
+  command: { exitCode: "The command's exit code; 0 passed.", output: 'What the command printed.' },
+  gate: {
+    approved: 'Whether you approved. Every review returns it.',
+    feedback: 'What you asked to change. Every review returns it.',
+  },
+});
+
+/**
+ * What one of a node's output fields holds, in words.
+ *
+ * @param {any} node - The node.
+ * @param {string} field - The field.
+ * @returns {string} The description.
+ */
+function hintFor(node, field) {
+  if (node.kind === 'agent' && field === 'passed') return `Its yes/no answer to: ${node.decides}`;
+  const declared = (node.outputs ?? []).find((/** @type {any} */ f) => f.name === field);
+  if (declared) return `${declared.description || `A ${declared.type}`}. A field this node declares.`;
+  return BUILT_IN_HINTS[node.kind]?.[field] ?? '';
+}
+
+/**
+ * One placeholder a text can use.
+ *
+ * @typedef {object} Placeholder
+ * @property {string} ref - What goes between the braces, such as implement.decisions.
+ * @property {string} hint - What it holds.
+ */
+
+/**
+ * The placeholders a node's texts can use: the task, the args, and earlier nodes' fields. A
+ * node that only runs before this one when the run loops back (a review after it whose
+ * changes edge returns here) is marked later: on the first pass it has no output yet.
  *
  * @param {any} flow - The flow.
  * @param {string} id - The node.
- * @returns {{ group: string, items: string[] }[]} The placeholders, grouped.
+ * @returns {{ group: string, later: boolean, items: Placeholder[] }[]} The placeholders,
+ *   grouped by node, the first-pass ones first.
  */
 export function placeholdersFor(flow, id) {
-  const groups = [{ group: 'Run', items: ['task', ...(flow.args ?? []).map((/** @type {any} */ a) => `args.${a.name}`)] }];
-  for (const node of upstream(flow, id)) {
-    const fields = fieldsOf(node);
-    if (fields.length) groups.push({ group: node.title || node.id, items: fields.map((field) => `${node.id}.${field}`) });
-  }
+  const run = {
+    group: 'Run',
+    later: false,
+    items: [
+      { ref: 'task', hint: 'The task given to /shipwise.' },
+      ...(flow.args ?? []).map((/** @type {any} */ a) => ({ ref: `args.${a.name}`, hint: `The ${a.name} argument given to /shipwise.` })),
+    ],
+  };
+  const first = reachableAvoiding(flow, id);
+  const groups = upstream(flow, id)
+    .filter((node) => fieldsOf(node).length)
+    .map((node) => ({
+      group: node.title || node.id,
+      later: !first.has(node.id),
+      items: fieldsOf(node).map((field) => ({ ref: `${node.id}.${field}`, hint: hintFor(node, field) })),
+    }));
 
-  return groups;
+  return [run, ...groups.filter((g) => !g.later), ...groups.filter((g) => g.later)];
 }
 
 /**
@@ -80,7 +154,7 @@ export function outcomesFor(node) {
     case 'gate':
       return ['approved', 'changes'];
     case 'agent':
-      return node.decides ? ['pass', 'fail', 'next'] : ['next'];
+      return ['next', 'pass', 'fail'];
     case 'parallel':
       return node.verify ? ['pass', 'fail', 'next'] : ['next'];
     case 'command':
@@ -88,6 +162,23 @@ export function outcomesFor(node) {
     default:
       return [];
   }
+}
+
+/**
+ * The outcomes a node's card offers as tabs to drag from: its two branches, without the ones
+ * that already have an edge. An agent's pass and fail need its Pass/Fail question, which the
+ * check asks for once they're drawn.
+ *
+ * @param {any} flow - The flow.
+ * @param {any} node - The node.
+ * @returns {string[]} The outcomes still free.
+ */
+export function freeBranches(flow, node) {
+  const branches = node.kind === 'gate' ? ['approved', 'changes']
+    : node.kind === 'agent' || node.kind === 'command' || (node.kind === 'parallel' && node.verify) ? ['pass', 'fail']
+      : [];
+  const used = new Set(flow.edges.filter((/** @type {any} */ e) => e.from === node.id).map((/** @type {any} */ e) => e.on));
+  return branches.filter((outcome) => !used.has(outcome));
 }
 
 /**
@@ -185,4 +276,77 @@ export function starterFlow(name) {
 export function problemsOf(node, problems) {
   const name = `"${node.title || node.id}"`;
   return problems.filter((problem) => problem.startsWith(name));
+}
+
+/**
+ * A spot for a new node near the one given, moved right until it covers no other node.
+ *
+ * @param {any} flow - The flow.
+ * @param {{ x: number, y: number }} spot - Where it would go, its top left.
+ * @returns {{ x: number, y: number }} Where it goes.
+ */
+export function freeSpot(flow, spot) {
+  const at = { x: Math.round(spot.x), y: Math.round(spot.y) };
+  while (flow.nodes.some((/** @type {any} */ n) => Math.abs((n.x ?? 0) - at.x) < 280 && Math.abs((n.y ?? 0) - at.y) < 110)) {
+    at.x += 300;
+  }
+  return at;
+}
+
+/**
+ * A new node of a kind below another, for "add after".
+ *
+ * @param {any} flow - The flow.
+ * @param {any} from - The node it goes after.
+ * @param {string} kind - Its kind.
+ * @returns {any} The node, not yet in the flow.
+ */
+export function nodeAfter(flow, from, kind) {
+  return newNode(flow, kind, freeSpot(flow, { x: from.x ?? 0, y: (from.y ?? 0) + 150 }));
+}
+
+/**
+ * Adds a node and connects a node to it, with the first outcome that node has free.
+ *
+ * @param {any} flow - The flow, changed in place.
+ * @param {string} fromId - The node to connect from.
+ * @param {any} node - The new node.
+ */
+export function addAfter(flow, fromId, node) {
+  const from = flow.nodes.find((/** @type {any} */ n) => n.id === fromId);
+  const on = nextOutcome(flow, from);
+  flow.nodes.push(node);
+  if (on) flow.edges.push({ id: freeId(flow.edges.map((/** @type {any} */ e) => e.id), 'e'), from: fromId, to: node.id, on });
+}
+
+/**
+ * Puts a node in the middle of an edge: the edge now ends at the node, and a new edge goes on
+ * from the node to where it ended, as "next" (a review's "approved").
+ *
+ * @param {any} flow - The flow, changed in place.
+ * @param {string} edgeId - The edge.
+ * @param {any} node - The new node.
+ */
+export function insertOnEdge(flow, edgeId, node) {
+  const edge = flow.edges.find((/** @type {any} */ e) => e.id === edgeId);
+  if (!edge) return;
+  const outcomes = outcomesFor(node);
+  const on = outcomes.includes('next') ? 'next' : outcomes[0];
+  const to = edge.to;
+  flow.nodes.push(node);
+  edge.to = node.id;
+  if (on) flow.edges.push({ id: freeId(flow.edges.map((/** @type {any} */ e) => e.id), 'e'), from: node.id, to, on });
+}
+
+/**
+ * A copy of a node, a little down and to the right, with a new id and no edges.
+ *
+ * @param {any} flow - The flow.
+ * @param {any} node - The node.
+ * @returns {any} The copy, not yet in the flow.
+ */
+export function copyOf(flow, node) {
+  const title = `${node.title || node.id} copy`;
+  const id = freeId(flow.nodes.map((/** @type {any} */ n) => n.id), title);
+  return { ...structuredClone(node), id, title, ...freeSpot(flow, { x: (node.x ?? 0) + 40, y: (node.y ?? 0) + 40 }) };
 }

@@ -18,7 +18,8 @@ import { cx } from '../lib.js';
  * @param {string} [props.hint] - Help under it.
  * @param {string} props.value - The text.
  * @param {(value: string) => void} props.onChange - Called with new text.
- * @param {{ group: string, items: string[] }[]} props.placeholders - What it can use.
+ * @param {{ group: string, later: boolean, items: import('../flow.js').Placeholder[] }[]} props.placeholders
+ *   - What it can use.
  * @param {string} [props.placeholder] - Shown when empty.
  * @param {string} [props.className] - More classes for the text area.
  * @returns {import('react').ReactNode} The field.
@@ -26,6 +27,7 @@ import { cx } from '../lib.js';
 export function TemplateField({ label, hint, value, onChange, placeholders, placeholder, className }) {
   const ref = useRef(/** @type {HTMLTextAreaElement | null} */ (null));
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(/** @type {import('../flow.js').Placeholder | null} */ (null));
 
   /**
    * Inserts a placeholder where the cursor is.
@@ -56,23 +58,38 @@ export function TemplateField({ label, hint, value, onChange, placeholders, plac
       </Field>
       {focused && (
         <div className="space-y-1.5 rounded-lg border border-border bg-surface p-2.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-subtle"><Braces size={12} /> Insert</div>
-          {placeholders.map((group) => (
-            <div key={group.group} className="flex flex-wrap items-center gap-1">
-              <span className="mr-1 text-[11px] text-muted">{group.group}</span>
-              {group.items.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => insert(item)}
-                  className="rounded-md bg-accent-soft px-1.5 py-px font-mono text-[11px] text-accent hover:opacity-80 cursor-pointer"
-                >
-                  {item.includes('.') ? item.slice(item.indexOf('.') + 1) : item}
-                </button>
-              ))}
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-subtle"><Braces size={12} /> Insert what earlier steps returned</div>
+          {placeholders.map((group, index) => (
+            <div key={group.group} className="space-y-1.5">
+              {group.later && !placeholders[index - 1]?.later && (
+                <div className="border-t border-border pt-1.5 text-[11px] text-subtle">
+                  Only on a repeat pass, after the run loops back here. Empty the first time.
+                </div>
+              )}
+              <div className={cx('flex flex-wrap items-center gap-1', group.later && 'opacity-60')}>
+                <span className="mr-1 text-[11px] text-muted">{group.group}</span>
+                {group.items.map((item) => (
+                  <button
+                    key={item.ref}
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insert(item.ref)}
+                    onMouseEnter={() => setHovered(item)}
+                    onMouseLeave={() => setHovered(null)}
+                    title={item.hint}
+                    className="rounded-md bg-accent-soft px-1.5 py-px font-mono text-[11px] text-accent hover:opacity-80 cursor-pointer"
+                  >
+                    {item.ref.includes('.') ? item.ref.slice(item.ref.indexOf('.') + 1) : item.ref}
+                  </button>
+                ))}
+              </div>
             </div>
           ))}
+          <p className="min-h-8 border-t border-border pt-1.5 text-[11.5px] leading-snug text-muted">
+            {hovered
+              ? <><code className="font-mono text-accent">{`{{${hovered.ref}}}`}</code> {hovered.hint}</>
+              : 'Hover a value to see what it holds; click to insert it.'}
+          </p>
         </div>
       )}
     </div>
@@ -220,6 +237,7 @@ export function NodeInspector({ flow, node, update, remove, skills, catalog, pro
       }
     });
   };
+  const branches = flow.edges.some((/** @type {any} */ e) => e.from === node.id && (e.on === 'pass' || e.on === 'fail'));
   const agentsBefore = placeholders.length > 1
     ? flow.nodes.filter((/** @type {any} */ n) => n.kind === 'agent' && n.id !== node.id)
     : [];
@@ -312,9 +330,24 @@ export function NodeInspector({ flow, node, update, remove, skills, catalog, pro
             />
           </Section>
           <Section title="Output">
-            <Field label="Decides (optional)" hint="A yes/no question it answers. Yes takes the pass edge, no the fail edge.">
-              <Input value={node.decides ?? ''} placeholder="Did every check pass?" onChange={(e) => set({ decides: e.target.value || undefined })} />
-            </Field>
+            {branches || node.decides ? (
+              <Field
+                label="Pass/Fail"
+                hint={branches && !node.decides
+                  ? 'Required: it has a pass or fail edge. A yes/no question it answers; yes takes pass, no takes fail.'
+                  : 'A yes/no question it answers. Yes takes the pass edge, no the fail edge.'}
+              >
+                <Input
+                  value={node.decides ?? ''}
+                  placeholder="Did every check pass?"
+                  aria-invalid={branches && !node.decides}
+                  onChange={(e) => set({ decides: e.target.value || undefined })}
+                  className={cx(branches && !node.decides && '!border-danger')}
+                />
+              </Field>
+            ) : (
+              <p className="text-[12px] text-subtle">To branch, drag its pass or fail tab on the canvas to the next step.</p>
+            )}
             <div className="space-y-1.5">
               <div className="text-[12px] font-medium text-muted">Fields</div>
               <p className="text-[12px] text-subtle">Always returns a summary. Add fields later nodes need, such as the commit hash.</p>
@@ -362,7 +395,7 @@ export function NodeInspector({ flow, node, update, remove, skills, catalog, pro
  * @param {(fn: (node: any) => void) => void} props.update - Changes the node in place.
  * @param {any[]} props.skills - The skills on offer.
  * @param {any} props.catalog - The server's catalog.
- * @param {{ group: string, items: string[] }[]} props.placeholders - What its texts can use.
+ * @param {{ group: string, later: boolean, items: import('../flow.js').Placeholder[] }[]} props.placeholders - What its texts can use.
  * @returns {import('react').ReactNode} The settings.
  */
 function ParallelSettings({ node, set, update, skills, catalog, placeholders }) {

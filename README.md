@@ -19,6 +19,29 @@ learn your repo.
    run, your feedback and the reviews' findings become proposed edits to the repo's skills, so
    over time the agents get it right more often and you need to step in less and less.
 
+## How it's different
+
+**From Claude Code on its own:**
+
+- **The order is fixed.** Left to itself, the model decides when to test, review or stop, and
+  can skip a step. A shipwise run follows the workflow, every time.
+- **Reviews start fresh.** A review late in a long session judges the work with the same
+  context that wrote it. shipwise reviewers see only the task and the code.
+- **Lessons last.** What you correct in a chat is gone next session. shipwise writes it into
+  the repo's skills, for every teammate.
+- **Tasks are on record.** Each task, and what was done and why, is committed next to the
+  code instead of buried in a chat history.
+
+**From other approaches:**
+
+- **Agent frameworks** run outside Claude Code, with their own API keys and pipelines written
+  in code. shipwise runs inside your own Claude Code session, with your plan and tools, and its
+  workflows are drawn, not programmed. There's no service to run.
+- **Skill packs** such as gstack and pstack give you good general skills. shipwise gives
+  skills an order, keeps copies in the repo and improves them there. Use both: any step can
+  use any skill, and `npx github:bantonlab/shipwise import gstack` copies a pack's skills into
+  the repo.
+
 ## Quick start
 
 From the root of your repo:
@@ -56,29 +79,6 @@ It's safe to run again. Skills and workflows your repo already has are kept, and
 skill or workflow you delete stays deleted (`init --restore` puts it back). Each run updates
 only shipwise's own commands, so `/shipwise` stays in step with the version you run.
 `npx github:bantonlab/shipwise init` does the setup alone, without opening the editor.
-
-## How it's different
-
-**From Claude Code on its own:**
-
-- **The order is fixed.** Left to itself, the model decides when to test, review or stop, and
-  can skip a step. A shipwise run follows the workflow, every time.
-- **Reviews start fresh.** A review late in a long session judges the work with the same
-  context that wrote it. shipwise reviewers see only the task and the code.
-- **Lessons last.** What you correct in a chat is gone next session. shipwise writes it into
-  the repo's skills, for every teammate.
-- **Tasks are on record.** Each task, and what was done and why, is committed next to the
-  code instead of buried in a chat history.
-
-**From other approaches:**
-
-- **Agent frameworks** run outside Claude Code, with their own API keys and pipelines written
-  in code. shipwise runs inside your own Claude Code session, with your plan and tools, and its
-  workflows are drawn, not programmed. There's no service to run.
-- **Skill packs** such as gstack and pstack give you good general skills. shipwise gives
-  skills an order, keeps copies in the repo and improves them there. Use both: any step can
-  use any skill, and `npx github:bantonlab/shipwise import gstack` copies a pack's skills into
-  the repo.
 
 ## Run a workflow on a task
 

@@ -119,6 +119,26 @@ body {
 .react-flow__node:hover .react-flow__handle,
 .react-flow.connecting .react-flow__handle { opacity: 1; }
 .react-flow.read-only .react-flow__handle { opacity: 0; }
+/* a card's branch tabs (pass, fail, approved, changes): shown on a hovered or selected card,
+   dragged to make that edge */
+.react-flow__handle.outcome-handle {
+  position: static; transform: none; width: auto; height: auto; min-width: 0; min-height: 0;
+  opacity: 1; padding: 0 7px; border-radius: 9999px; border: 1px solid var(--border-strong);
+  background: var(--panel); color: var(--muted); font-size: 10.5px; font-weight: 500; line-height: 16px;
+  cursor: crosshair; box-shadow: var(--shadow); opacity: 0;
+}
+.react-flow__node:hover .react-flow__handle.outcome-handle,
+.react-flow__node.selected .react-flow__handle.outcome-handle { opacity: 1; }
+.react-flow__handle.outcome-handle:hover { transform: none; }
+.react-flow__handle.outcome-pass, .react-flow__handle.outcome-approved {
+  color: var(--success); background: var(--success-soft); border-color: color-mix(in srgb, var(--success) 30%, transparent);
+}
+.react-flow__handle.outcome-fail {
+  color: var(--danger); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+.react-flow__handle.outcome-changes {
+  color: var(--warning); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
 /* labels sit above the cards, so a short edge's label is never hidden under one */
 .react-flow__edgelabel-renderer { z-index: 5; }
 .react-flow__attribution { display: none; }

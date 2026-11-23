@@ -204,6 +204,7 @@ function RunView({ id, dark }) {
             colorMode={dark ? 'dark' : 'light'}
             nodesConnectable={false}
             nodesDraggable={false}
+            className="read-only"
             edgesFocusable={false}
             elementsSelectable
             onNodeClick={(_event, node) => setPicked((now) => (now === node.id ? null : node.id))}

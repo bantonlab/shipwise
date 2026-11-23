@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 `shipwise init` added to this repo:
 - the `/shipwise` command, which runs a saved workflow
-- starter skills in `.claude/skills/`, such as `build`, `commit-testing`, `ui-review` and `review-*`
+- starter skills in `.claude/skills/`, such as `shp-build`, `shp-commit-testing`, `shp-ui-review` and `shp-review-*`
 - default workflows in `.claude/shipwise/workflows/` (`build`, `feature`, `review`)
 
 The workflows' agents follow those skills. Your job is to make the skills this repo's own:
@@ -36,18 +36,18 @@ the diff, so never commit.
    - `git log` for the areas that change most and the fixes that keep recurring
 2. **Ask once** (with AskUserQuestion if it's available), only what the repo can't tell you,
    each with your best guess:
-   - how to run the app and sign in, for `ui-review`
+   - how to run the app and sign in, for `shp-ui-review`
    - the commit message format, if `git log` doesn't make it obvious
    - the areas that always deserve a person's look
 3. **Fill in the skills.** For each starter skill shipwise added, fill in its "This repo" lines
    and delete its "Starting point" line:
-   - `commit-testing`: the real check commands, fastest first
-   - `ui-review`: how to run the app, and the reference screens
-   - `review-architecture`: the real module map
-   - `review-data` and `review-frontend`: the real conventions
+   - `shp-commit-testing`: the real check commands, fastest first
+   - `shp-ui-review`: how to run the app, and the reference screens
+   - `shp-review-architecture`: the real module map
+   - `shp-review-data` and `shp-review-frontend`: the real conventions
    Delete skills for areas the repo doesn't have, after checking that no workflow names them:
    `grep -l '"skill": "<name>"' .claude/shipwise/workflows/*.json`.
-4. **Check the workflows.** Run `npx github:bantonlab/shipwise check`. If you deleted a skill a
+4. **Check the workflows.** Run `{{SHIPWISE_CLI}} check`. If you deleted a skill a
    default workflow uses, take it out of that workflow: remove the `"skill"` line from the
    node, or the reviewer from a parallel node's `agents`. Change nothing else in the workflow
    files; the user shapes them on the canvas (`npx github:bantonlab/shipwise`).

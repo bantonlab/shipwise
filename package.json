@@ -11,14 +11,13 @@
     "lib",
     "ui/dist",
     "templates",
-    "Dockerfile",
-    ".dockerignore",
     "LICENSE"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
+    "dev": "node scripts/dev.js",
     "build:ui": "vite build --config ui/vite.config.js",
     "test": "node --test test/*.test.js",
     "typecheck": "tsc -p jsconfig.json && tsc -p ui/jsconfig.json",

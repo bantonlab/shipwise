@@ -142,10 +142,12 @@ function OutputsEditor({ outputs, types, onChange }) {
       {outputs.map((field, index) => (
         <div key={index} className="space-y-2 rounded-lg border border-border p-2.5">
           <div className="flex gap-2">
-            <Input value={field.name} placeholder="name" onChange={(e) => set(index, { name: e.target.value })} className="font-mono text-[12px]" />
-            <Select value={field.type} onChange={(e) => set(index, { type: e.target.value })} className="w-40 shrink-0">
-              {types.map((type) => <option key={type} value={type}>{type}</option>)}
-            </Select>
+            <Input value={field.name} placeholder="name" onChange={(e) => set(index, { name: e.target.value })} className="min-w-0 flex-1 font-mono text-[12px]" />
+            <div className="w-32 shrink-0">
+              <Select value={field.type} onChange={(e) => set(index, { type: e.target.value })}>
+                {types.map((type) => <option key={type} value={type}>{type}</option>)}
+              </Select>
+            </div>
             <Button size="icon" variant="ghost" title="Remove" onClick={() => onChange(outputs.filter((_, at) => at !== index))}>
               <X size={14} />
             </Button>
@@ -528,7 +530,7 @@ export function FlowSettings({ flow, update, onDelete, problems }) {
     <div>
       <div className="px-5 pb-4 pt-5">
         <div className="text-[15px] font-semibold">Workflow</div>
-        <div className="text-[12.5px] text-muted">Select a node or transition to edit it. Drag from a node's bottom handle to connect.</div>
+        <div className="text-[12.5px] text-muted">Select a node or transition to edit it. Drag from any side of a node to another node to connect them.</div>
       </div>
       {problems.length > 0 && (
         <div className="mx-5 mb-4 space-y-1 rounded-lg border border-danger/25 bg-danger-soft p-3 text-[12.5px] text-danger">

@@ -30,9 +30,8 @@ export function Sessions({ available }) {
 
   if (!available) {
     return (
-      <Empty icon={<MessagesSquare size={20} />} title="Sessions aren't visible here">
-        This page can't see Claude Code's records for this repo. In Docker, mount your Claude folder's projects, read-only:
-        <code className="mt-2 block font-mono text-[12px] text-foreground">-v ~/.claude/projects:/claude/projects:ro</code>
+      <Empty icon={<MessagesSquare size={20} />} title="No Claude Code sessions yet">
+        Start Claude Code in this repo, and its sessions show up here.
       </Empty>
     );
   }

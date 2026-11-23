@@ -28,37 +28,37 @@
       "agents": [
         {
           "label": "review-core",
-          "skill": "review-core",
+          "skill": "shp-review-core",
           "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
         },
         {
           "label": "review-architecture",
-          "skill": "review-architecture",
+          "skill": "shp-review-architecture",
           "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
         },
         {
           "label": "review-frontend",
-          "skill": "review-frontend",
+          "skill": "shp-review-frontend",
           "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
         },
         {
           "label": "review-backend",
-          "skill": "review-backend",
+          "skill": "shp-review-backend",
           "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
         },
         {
           "label": "review-data",
-          "skill": "review-data",
+          "skill": "shp-review-data",
           "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
         },
         {
           "label": "review-infra",
-          "skill": "review-infra",
+          "skill": "shp-review-infra",
           "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
         },
         {
           "label": "test-review",
-          "skill": "test-review",
+          "skill": "shp-test-review",
           "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
         }
       ],

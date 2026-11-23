@@ -33,7 +33,7 @@ getting it wrong.
 
 ```markdown
 ---
-name: review-frontend
+name: shp-review-frontend
 description: Review a frontend change in this repo for design system, component reuse, measurements, UI states, accessibility and client-side risks.
 ---
 

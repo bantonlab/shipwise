@@ -1,10 +1,10 @@
 /**
  * The Workflows tab: the repo's workflows on the left, the selected one on a canvas, and the
  * inspector on the right. Drag node kinds from the palette onto the canvas, and drag from a
- * node's bottom handle to another node to connect them.
+ * node's side to another node to connect them.
  */
 import {
-  Background, BackgroundVariant, Controls, MiniMap, ReactFlow, ReactFlowProvider, useEdgesState,
+  Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, ReactFlowProvider, useEdgesState,
   useNodesState, useReactFlow,
 } from '@xyflow/react';
 import {
@@ -404,6 +404,7 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             colorMode={dark ? 'dark' : 'light'}
+            connectionMode={ConnectionMode.Loose}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onNodeDragStop={(_event, _node, dragged) => update((flow) => {

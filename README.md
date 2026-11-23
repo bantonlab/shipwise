@@ -1,19 +1,23 @@
 # shipwise
 
-Workflows for Claude Code that you draw on a canvas and run on a task, with your reviews
-built in, and the skills they use, all kept in the repo they're for.
+Workflows for Claude Code that you draw on a canvas and run on your tasks, with skills that
+learn your repo.
 
-- **Draw workflows** on a canvas of agents, parallel reviewers, commands and your reviews,
-  joined by transitions such as pass, fail, approved and changes.
-- **Choose each agent's context:** continue an earlier agent with everything it knows, start
-  fresh, or start fresh with a handoff such as "look at the commit just made: `{{commit.commit}}`".
-- **Run them on a task in Claude Code:** `/shipwise build add a dark mode toggle`. Your Claude
-  Code session conducts the run, and asks you at each review.
-- **Follow runs and sessions** on the same page: where each run is, what every step returned,
-  and a `claude --resume` command for each session.
-- **Everything is in the repo:** workflows in `.claude/shipwise/workflows/`, skills in
-  `.claude/skills/`. Teammates get the same ones, and they're reviewed like code. Run records
-  stay local (`.claude/shipwise/runs/` is gitignored).
+## The five shipwise principles
+
+1. **You design the workflow; Claude Code follows it.** On a canvas, choose the skill or
+   command for each step, loops such as "review and fix until it's clean, up to four times",
+   and the exact points where you review. Between them, the run carries on by itself.
+2. **The repo is the memory.** Tasks and their results, workflows and skills are files
+   committed with the code, so the whole team shares them and reviews them like code.
+3. **Every task is a file.** Write your tasks down in your task list, then run any of them
+   from Claude Code with whichever workflow fits: `/shipwise build 4`.
+4. **Skills belong to the repo.** Agents do their best work with a small, precise context, so
+   each step follows skills written for this codebase: its architecture, its commands and its
+   conventions, not generic advice.
+5. **Feedback makes the skills bette over time.** Trust in an agent is built on feedback. After each
+   run, your feedback and the reviews' findings become proposed edits to the repo's skills, so
+   over time the agents get it right more often and you need to step in less and less.
 
 ## Quick start
 
@@ -23,16 +27,17 @@ From the root of your repo:
 npx github:bantonlab/shipwise
 ```
 
-The first time, this sets the repo up. Every time, it opens the page (on `127.0.0.1`, behind a
-one-time link). Then, in Claude Code:
+The first time, this sets the repo up. Every time, it opens the workflow editor in your
+browser (on `127.0.0.1`, behind a one-time link). Then, in Claude Code:
 
 ```
 /shipwise-setup                          # tailor the starter skills to this repo (once)
 /shipwise build add a footer             # run a workflow on a task
+/shipwise build 4                        # or on Task 4 in your task list
 ```
 
-Commit `.claude/` so teammates get the same workflows and skills. It needs Node 20 or later
-and git.
+Commit `.claude/` and `tasks/` so teammates get the same workflows, skills and task history.
+It needs Node 20 or later and git.
 
 ### What it adds
 
@@ -40,58 +45,54 @@ and git.
 |---|---|
 | `.claude/skills/shipwise/` | The `/shipwise` command, which runs a workflow on a task |
 | `.claude/skills/shipwise-setup/` | `/shipwise-setup`, which tailors the starter skills to your repo |
-| `.claude/skills/<name>/` | Starter skills: `build`, `plan`, `commit-testing`, `ui-review`, `review-*`, `test-writing`, `commit` |
+| `.claude/skills/shp-<name>/` | Starter skills, prefixed so they don't clash with yours: `shp-build`, `shp-plan`, `shp-commit-testing`, `shp-ui-review`, `shp-review-*`, `shp-test-writing`, `shp-commit` |
 | `.claude/shipwise/workflows/` | Default workflows: `build`, `feature`, `review` |
-| `.gitignore` | A line for `/.claude/shipwise/runs/` |
+| `.claude/shipwise/config.json` | Settings for tasks and the retro |
+| `.claude/shipwise/installed.json` | What shipwise has added, so a starter skill or workflow you delete stays deleted |
+| `tasks/<you>/tasks.md` | Your task list, with a sample task (`shp-tasks/` if the repo has a `tasks/` of its own) |
+| `.gitignore` | A line for `/.claude/shipwise/runs/` (and in `.dockerignore`, if the repo has one) |
 
-Skills and workflows your repo already has are kept. Each run updates only shipwise's own
-commands, so `/shipwise` stays in step with the version you run. `npx github:bantonlab/shipwise init`
-does the setup alone, without opening the page.
+It's safe to run again. Skills and workflows your repo already has are kept, and a starter
+skill or workflow you delete stays deleted (`init --restore` puts it back). Each run updates
+only shipwise's own commands, so `/shipwise` stays in step with the version you run.
+`npx github:bantonlab/shipwise init` does the setup alone, without opening the editor.
 
-### In a container
+## How it's different
 
-The page also runs in Docker, if you'd rather not run it on Node:
+**From Claude Code on its own:**
 
-```bash
-npx github:bantonlab/shipwise --docker
-```
+- **The order is fixed.** Left to itself, the model decides when to test, review or stop, and
+  can skip a step. A shipwise run follows the workflow, every time.
+- **Reviews start fresh.** A review late in a long session judges the work with the same
+  context that wrote it. shipwise reviewers see only the task and the code.
+- **Lessons last.** What you correct in a chat is gone next session. shipwise writes it into
+  the repo's skills, for every teammate.
+- **Tasks are on record.** Each task, and what was done and why, is committed next to the
+  code instead of buried in a chat history.
 
-This builds the image and runs it with the repo mounted read-only, except the workflow folders,
-plus read-only mounts of your Claude folder's `projects/`, `skills/` and `plugins/cache/` (not
-your login).
+**From other approaches:**
 
-Without Node at all, use the published image. Set the repo up, then open the page:
-
-```bash
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" ghcr.io/bantonlab/shipwise init
-docker run --rm -it -p 127.0.0.1:4317:4317 --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" \
-  ghcr.io/bantonlab/shipwise
-```
-
-- `-v "$PWD:$PWD" -w "$PWD"` mounts the repo at its own path, so paths and resume commands
-  match your machine.
-- `--user` makes the files it writes yours. Leave it out with Docker Desktop on macOS or
-  Windows.
-- To see sessions and your installed skills, add read-only mounts of those folders, only the
-  ones that exist (Docker creates a missing one, owned by root):
-  `-v "$HOME/.claude/projects:/claude/projects:ro"`, `-v "$HOME/.claude/skills:/claude/skills:ro"`,
-  `-v "$HOME/.claude/plugins/cache:/claude/plugins/cache:ro"`.
-
-`init` run from the image also writes `.claude/shipwise/cli`, a `docker run` line that
-`/shipwise` uses instead of npx, so Claude Code needs Docker but not Node.
+- **Agent frameworks** run outside Claude Code, with their own API keys and pipelines written
+  in code. shipwise runs inside your own Claude Code session, with your plan and tools, and its
+  workflows are drawn, not programmed. There's no service to run.
+- **Skill packs** such as gstack and pstack give you good general skills. shipwise gives
+  skills an order, keeps copies in the repo and improves them there. Use both: any step can
+  use any skill, and `npx github:bantonlab/shipwise import gstack` copies a pack's skills into
+  the repo.
 
 ## Run a workflow on a task
 
 ```
-/shipwise <workflow> [key=value ...] <task>
+/shipwise <workflow> [key=value ...] [task]
 ```
 
-The task is the seed prompt: every agent gets it, and every prompt can use it as `{{task}}`. It
-can be plain words or a file; `/shipwise` reads a file and passes its full text.
+The task is the seed prompt: every agent gets it, and every prompt can use it as `{{task}}`.
 
 ```
 /shipwise                                  # list the workflows
-/shipwise build add a dark mode toggle to settings
+/shipwise build add a dark mode toggle     # adds it to your task list, then runs it
+/shipwise build 4                          # Task 4 from your task list
+/shipwise build                            # your newest unfinished task
 /shipwise feature docs/tasks/0-tasks.md task 8
 /shipwise review base=release the new billing page
 /shipwise 20261123-101500-build-3f9c       # pick up a run where it stopped
@@ -112,6 +113,28 @@ How a run works:
 Transitions can have a limit. A loop that runs past it, such as a fourth round of changes,
 stops the run as stuck, and Claude Code asks you where to go.
 
+## Tasks and the retro
+
+Each person has a task list, `tasks/<you>/tasks.md`, newest first (`tasks/README.md` has the
+format). Teammates each get their own folder, named from `git config user.name`.
+
+When a run finishes:
+
+1. **Retro.** Claude Code proposes edits to the repo's skills, tests and CLAUDE.md from what the
+   run showed: the changes you asked for at your reviews, rules you stated, findings that were
+   fixed, and findings the skeptics rejected. You approve the list once.
+2. **Result.** A `Result:` line goes under the task, finished tasks past your newest 3 move to
+   `archive/`, and the task list is committed together with the retro's edits.
+
+Both are on by default. Turn them off in `.claude/shipwise/config.json`:
+
+```json
+{ "tasks": { "dir": "tasks", "commit": true, "keep": 3, "archiveSize": 20 }, "retro": true }
+```
+
+`"commit": false` keeps tasks local (gitignored); `"tasks": false` turns the task list off;
+`"retro": false` skips the retro.
+
 ## The default workflows
 
 | Workflow | What it does |
@@ -123,10 +146,10 @@ stops the run as stuck, and Claude Code asks you where to go.
 Open them on the canvas to change their steps, prompts, skills or limits, or copy one as a
 starting point.
 
-## The page
+## The workflow editor
 
-`npx github:bantonlab/shipwise` opens it. It has three tabs, in light or dark (it follows your system; the button at
-the top right switches):
+`npx github:bantonlab/shipwise` opens it. It has three tabs, in light or dark (it follows your
+system; the button at the top right switches):
 
 - **Workflows:** the repo's workflows on a canvas.
   - Drag a node kind from the palette onto the canvas, and drag from a node's bottom handle to
@@ -146,7 +169,7 @@ the top right switches):
 - **Sessions:** this repo's Claude Code sessions, the active ones first, each with its resume
   command.
 
-The page is read-only for runs: approvals happen in Claude Code, not on the page.
+Runs are read-only here: approvals happen in Claude Code.
 
 It answers only on `127.0.0.1`, to requests carrying the one-time link's token, and writes
 only workflow files. It holds no Claude login and runs no agents.
@@ -155,7 +178,7 @@ only workflow files. It holds no Claude login and runs no agents.
 
 The skill picker lists the repo's skills and the ones installed on your machine: your personal
 skills (`~/.claude/skills/`, where gstack links its skills) and installed plugins' skills
-(`pstack:deslop`). In a container, they're listed when those folders are mounted (see Quick start).
+(`pstack:deslop`).
 
 An agent follows the repo's copy of a skill when there is one
 (`.claude/skills/<name>/SKILL.md`). Otherwise it loads the skill by name with the Skill tool.
@@ -164,36 +187,33 @@ An installed skill works only for people who have it installed, and a skill mark
 To give teammates the same skills, or to change one for this repo, import it:
 
 ```bash
-npx github:bantonlab/shipwise skills                  # the repo's skills, and the packs installed here
-npx github:bantonlab/shipwise import gstack           # an installed pack (~/.claude/skills or a plugin)
+npx github:bantonlab/shipwise import gstack           # an installed pack
 npx github:bantonlab/shipwise import pstack:ship      # one skill from a pack
-npx github:bantonlab/shipwise import owner/repo --only review,qa
-npx github:bantonlab/shipwise import ./path/to/skills
 ```
+
+It also takes a GitHub repo (`owner/repo`, with `--only a,b`) or a folder.
 
 `import` copies instruction files only (`.md`, `.txt`). It never copies scripts or binaries,
 and it never follows a link out of the skill. Skills the repo already has are kept unless you
 pass `--force`. The repo's copy then wins over the installed one. Tailor it to the repo
 in place.
 
-## Commands
+## Reference
 
-Run them as `npx github:bantonlab/shipwise <command>`, or `node bin/shipwise.js <command>` from
-a checkout.
+You rarely need these: `npx github:bantonlab/shipwise` and `/shipwise` cover the everyday
+work. Run them as `npx github:bantonlab/shipwise <command>`.
 
 | Command | What it does |
 |---|---|
-| `shipwise` | Set the repo up the first time, then open the page (`--port n`, `--no-open`, `--docker`) |
-| `shipwise init` | Add the commands, starter skills and default workflows |
-| `shipwise ui` | Open the page, without setting anything up |
-| `shipwise list` | List the workflows |
-| `shipwise check [name]` | Check workflows; exits 1 on errors |
-| `shipwise start <workflow> [--arg k=v] < task` | Start a run on the task from standard input (used by `/shipwise`) |
-| `shipwise next <run> --node <id> …` | Record a node's result (used by `/shipwise`) |
-| `shipwise status [run]` | Recent runs, or one run's next step |
-| `shipwise goto <run> <node>` / `stop <run>` | Send a stuck run to a node, or stop it |
-| `shipwise import <ref> [--only a,b] [--force]` | Copy skills into `.claude/skills/` |
-| `shipwise skills` | List the repo's skills and the packs installed on this machine |
+| (none) | Set the repo up the first time, then open the editor (`--port n`, `--no-open`) |
+| `init` | Set the repo up without opening the editor. `--restore` puts back deleted starter skills and workflows; `--reset <name>` replaces one with the starter copy |
+| `ui` | Open the editor without setting anything up |
+| `list` / `check [name]` | List the workflows / check them (exits 1 on errors) |
+| `tasks` | List your tasks (✓ finished) |
+| `skills` / `import <ref>` | List skills and installed packs / copy skills into the repo |
+
+`/shipwise` itself uses `start`, `next`, `result`, `status`, `goto` and `stop`; `--help` lists
+them.
 
 ## Layout
 
@@ -201,6 +221,8 @@ a checkout.
 bin/shipwise.js      the CLI (Node built-ins only)
 lib/flow.js          the workflow format, its checks and its placeholders
 lib/engine.js        runs: start, record a result, choose the next node, write parallel scripts
+lib/tasks.js         each person's task list: numbering, results and archiving
+lib/config.js        .claude/shipwise/config.json
 lib/sessions.js      the repo's Claude Code sessions
 lib/runs.js          Claude Code's own workflow run records
 lib/workflows.js     plain .claude/workflows/*.js scripts
@@ -209,7 +231,6 @@ lib/ui.js            the local server
 ui/src/              the page: React, React Flow and Tailwind
 ui/dist/             the built page, committed so installing needs no build
 templates/           the commands, starter skills and default workflows
-Dockerfile           the image: the page and the CLI
 Makefile             commands for working on shipwise
 test/                node:test
 ```
@@ -218,24 +239,14 @@ test/                node:test
 
 ```bash
 npm install
-npm run check        # typecheck (tsc over JSDoc), the JSDoc check, and tests
-npm run build:ui     # rebuild ui/dist/ after changing ui/src/
+npm run check                    # typecheck (tsc over JSDoc), the JSDoc check, and tests
+npm run dev                      # the editor with hot reload (127.0.0.1:5173), on this repo
+npm run dev -- ~/code/my-app     # the same, on another repo
+npm run build:ui                 # rebuild ui/dist/ after changing ui/src/ (commit it)
 ```
 
-The Makefile has the same, plus the image (`make help` lists the targets). `REPO` is the
-repo to try it on, this one by default:
-
-```bash
-make check                             # npm run check
-make build                             # rebuild ui/dist/ (commit it; CI checks it matches)
-make image                             # build the image as shipwise:dev
-make run REPO=~/code/my-app            # run shipwise:dev on that repo, as the Install command does
-make run-init REPO=~/code/my-app       # run the dev image's init there
-make local REPO=~/code/my-app          # run this checkout there, as npx would
-```
-
-Pushing to `main` publishes `ghcr.io/bantonlab/shipwise:latest`, and a `v*` tag publishes
-that version (`.github/workflows/image.yml`).
+`make help` lists the same as Makefile targets, plus `make local REPO=~/code/my-app`, which
+runs this checkout on another repo as npx would.
 
 The code is plain modern JavaScript with JSDoc types, checked by TypeScript in strict mode.
 [docs/code-style.md](docs/code-style.md) has the conventions. To try a checkout in another

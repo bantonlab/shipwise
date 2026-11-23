@@ -15,6 +15,8 @@
   --border: #e9e9ec;
   --border-strong: #d4d4d8;
   --hover: #f4f4f5;
+  --raised: #ffffff;
+  --edge: #d4d4d8;
   --accent: #5e6ad2;
   --accent-soft: #eef0fc;
   --accent-fg: #ffffff;
@@ -33,14 +35,16 @@
 
 .dark {
   --background: #0e0e10;
-  --surface: #121214;
-  --panel: #17171a;
-  --foreground: #ececef;
-  --muted: #8b8b94;
-  --subtle: #5d5d66;
-  --border: #232328;
-  --border-strong: #2f2f36;
-  --hover: #1d1d21;
+  --surface: #111113;
+  --panel: #1b1b1f;
+  --foreground: #f0f0f2;
+  --muted: #a1a1aa;
+  --subtle: #86868f;
+  --border: #303038;
+  --border-strong: #45454e;
+  --hover: #26262c;
+  --raised: #34343c;
+  --edge: #64646e;
   --accent: #7c86ff;
   --accent-soft: #1f2140;
   --accent-fg: #ffffff;
@@ -51,7 +55,7 @@
   --warning-soft: #2e2410;
   --danger: #f87171;
   --danger-soft: #2f1414;
-  --grid: #26262c;
+  --grid: #303037;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-lg: 0 10px 40px rgba(0, 0, 0, 0.45);
   color-scheme: dark;
@@ -69,6 +73,7 @@
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
   --color-hover: var(--hover);
+  --color-raised: var(--raised);
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-accent-fg: var(--accent-fg);
@@ -96,7 +101,7 @@ body {
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* React Flow, in the app's colours */
-.react-flow { --xy-background-color: var(--surface); --xy-edge-stroke: var(--border-strong);
+.react-flow { --xy-background-color: var(--surface); --xy-edge-stroke: var(--edge);
   --xy-edge-stroke-selected: var(--accent); --xy-connectionline-stroke: var(--accent);
   --xy-handle-background-color: var(--panel); --xy-handle-border-color: var(--border-strong);
   --xy-minimap-background-color: var(--panel); --xy-controls-button-background-color: var(--panel);
@@ -105,8 +110,17 @@ body {
 .react-flow__controls { box-shadow: var(--shadow); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .react-flow__handle { width: 9px; height: 9px; border-width: 1.5px; transition: transform .12s, border-color .12s; }
 .react-flow__handle:hover { transform: scale(1.35); border-color: var(--accent); }
-.react-flow__edge-path { stroke-width: 1.5; }
-.react-flow__edge.selected .react-flow__edge-path { stroke-width: 2; }
+/* each edge is coloured by its outcome (OutcomeEdge sets --edge-color); hover and selection thicken it */
+.react-flow__edge-path { stroke: var(--edge-color, var(--edge)); stroke-width: 1.5; }
+.react-flow__edge:hover .react-flow__edge-path,
+.react-flow__edge.selected .react-flow__edge-path { stroke-width: 2.75; }
+/* connection points show on a hovered card, or while connecting; arrowheads show direction */
+.react-flow__handle { opacity: 0; transition: opacity .15s; }
+.react-flow__node:hover .react-flow__handle,
+.react-flow.connecting .react-flow__handle { opacity: 1; }
+.react-flow.read-only .react-flow__handle { opacity: 0; }
+/* labels sit above the cards, so a short edge's label is never hidden under one */
+.react-flow__edgelabel-renderer { z-index: 5; }
 .react-flow__attribution { display: none; }
 
 @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 var(--ring); } 70% { box-shadow: 0 0 0 8px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }

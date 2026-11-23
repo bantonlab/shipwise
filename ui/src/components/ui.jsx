@@ -154,7 +154,7 @@ export function Segmented({ options, value, onChange }) {
           onClick={() => onChange(option.value)}
           className={cx(
             'flex-1 h-7 rounded-md text-[12.5px] font-medium transition-all cursor-pointer',
-            value === option.value ? 'bg-panel text-foreground shadow-[var(--shadow)]' : 'text-muted hover:text-foreground',
+            value === option.value ? 'bg-raised text-foreground shadow-[var(--shadow)]' : 'text-muted hover:text-foreground',
           )}
         >
           {option.label}

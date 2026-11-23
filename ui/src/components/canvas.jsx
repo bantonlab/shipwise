@@ -11,8 +11,22 @@ import { cx } from '../lib.js';
 
 // @xyflow/react exports a Handle type as well as the component; TypeScript picks the type for
 // a named import in JavaScript, so the components come from the namespace
-const { BaseEdge, EdgeLabelRenderer, Position, getSmoothStepPath } = xyflow;
-const Handle = /** @type {import('react').FC<{ type: 'source' | 'target', position: any }>} */ (/** @type {any} */ (xyflow).Handle);
+const { BaseEdge, EdgeLabelRenderer, getSmoothStepPath } = xyflow;
+/**
+ * A handle's props, as this file uses them.
+ *
+ * @typedef {object} HandleProps
+ * @property {'source' | 'target'} type - Its type; with loose connections, either end works.
+ * @property {any} position - The side it's on.
+ * @property {string} [id] - Its id: the side's name.
+ */
+const Handle = /** @type {import('react').FC<HandleProps>} */ (/** @type {any} */ (xyflow).Handle);
+
+/** The sides of a card, as React Flow names them; each has one connection point. */
+const SIDES = /** @type {const} */ (['top', 'right', 'bottom', 'left']);
+
+/** A card's width on the canvas: start and end are narrower. */
+const CARD_WIDTH = { wide: 260, compact: 200 };
 
 /**
  * How each node kind looks.
@@ -28,7 +42,15 @@ export const KIND_META = {
   end: { label: 'End', icon: Flag, tile: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300' },
 };
 
-/** The colour of each edge outcome. */
+/** The colour of each edge outcome's line and arrow. */
+const OUTCOME_COLOR = /** @type {Record<string, string>} */ ({
+  pass: 'var(--success)',
+  approved: 'var(--success)',
+  fail: 'var(--danger)',
+  changes: 'var(--warning)',
+});
+
+/** The colour of each edge outcome's label. */
 const OUTCOME_TONE = /** @type {Record<string, string>} */ ({
   pass: 'text-success bg-success-soft border-success/25',
   approved: 'text-success bg-success-soft border-success/25',
@@ -181,7 +203,9 @@ export function FlowNodeCard({ data, selected }) {
         state === 'idle' && 'opacity-55',
       )}
     >
-      {node.kind !== 'start' && <Handle type="target" position={Position.Top} />}
+      {/* one point per side, used both ways (the canvas connects loosely); edges pick the side
+          that faces where they go, and their arrowheads show the direction */}
+      {SIDES.map((side) => <Handle key={side} type="source" id={side} position={side} />)}
       <div className="flex items-start gap-3 p-3.5">
         <div className={cx('grid size-8 shrink-0 place-items-center rounded-lg', meta.tile)}>
           <Icon size={16} strokeWidth={2} />
@@ -205,37 +229,80 @@ export function FlowNodeCard({ data, selected }) {
           ×{visits}
         </span>
       )}
-      {node.kind !== 'end' && <Handle type="source" position={Position.Bottom} />}
     </div>
   );
 }
 
 /**
- * An edge, with its outcome as a label unless it's a plain "next".
+ * A point moved along a card's side, to spread out edges that share that side.
+ *
+ * @param {string} side - The side: top, right, bottom or left.
+ * @param {number} x - The point's x.
+ * @param {number} y - The point's y.
+ * @param {number} shift - How far to move it: along x on top and bottom, along y on the sides.
+ * @returns {[number, number]} The moved point.
+ */
+function along(side, x, y, shift) {
+  return side === 'top' || side === 'bottom' ? [x + shift, y] : [x, y + shift];
+}
+
+/**
+ * Where an edge's label sits: just after the line leaves its node, so it's clear which line
+ * it names even where lines run close together.
+ *
+ * @param {string} side - The side the edge leaves from: top, right, bottom or left.
+ * @param {number} x - The source handle's x.
+ * @param {number} y - The source handle's y.
+ * @returns {string} The label's CSS transform.
+ */
+function labelAt(side, x, y) {
+  if (side === 'top') return `translate(8px, calc(-100% - 6px)) translate(${x}px, ${y}px)`;
+  if (side === 'right') return `translate(10px, -115%) translate(${x}px, ${y}px)`;
+  if (side === 'left') return `translate(calc(-100% - 10px), -115%) translate(${x}px, ${y}px)`;
+  return `translate(-50%, 8px) translate(${x}px, ${y}px)`;
+}
+
+/**
+ * An edge, coloured by its outcome and labelled with it unless it's a plain "next".
  *
  * @param {any} props - React Flow's edge props.
  * @returns {import('react').ReactNode} The edge.
  */
 export function OutcomeEdge(props) {
-  const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected, markerEnd } = props;
-  const [path, labelX, labelY] = getSmoothStepPath({
-    sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 14, offset: 24,
-  });
+  const {
+    id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected, markerEnd, style,
+  } = props;
   const on = data?.on ?? 'next';
+  const [sx, sy] = along(sourcePosition, sourceX, sourceY, data?.shiftOut ?? 0);
+  let [tx, ty] = along(targetPosition, targetX, targetY, data?.shiftIn ?? 0);
+  // a drop to a card a little to one side (a narrow start card above a wide one) goes straight
+  if (sourcePosition === 'bottom' && targetPosition === 'top' && Math.abs(tx - sx) <= 40) tx = sx;
+  const [path] = getSmoothStepPath({
+    sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, sourcePosition, targetPosition,
+    borderRadius: 14,
+    offset: data?.offset ?? 24,
+  });
   const label = on === 'next' ? null : `${on}${data?.max ? ` · max ${data.max}` : ''}`;
+  const color = OUTCOME_COLOR[on];
 
   return (
     <>
-      <BaseEdge id={id} path={path} markerEnd={markerEnd} />
+      <BaseEdge
+        id={id}
+        path={path}
+        markerEnd={markerEnd}
+        interactionWidth={16}
+        style={{ ...style, ...(color ? { '--edge-color': color } : {}) }}
+      />
       {(label || selected) && (
         <EdgeLabelRenderer>
           <div
             className={cx(
-              'nodrag nopan pointer-events-auto absolute rounded-full border px-2 py-px text-[11px] font-medium shadow-[var(--shadow)]',
+              'nodrag nopan pointer-events-auto absolute whitespace-nowrap rounded-full border px-2 py-px text-[11px] font-medium shadow-[var(--shadow)]',
               OUTCOME_TONE[on] ?? 'text-muted bg-panel border-border',
               selected && 'ring-3 ring-[var(--ring)]',
             )}
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
+            style={{ transform: labelAt(data?.side ?? 'bottom', sx, sy), opacity: style?.opacity }}
           >
             {label ?? 'next'}
           </div>
@@ -266,20 +333,103 @@ export function toRfNodes(flow, extra = () => ({})) {
 }
 
 /**
- * React Flow's edges for a flow.
+ * A node's horizontal center on the canvas.
+ *
+ * @param {any} node - The flow node.
+ * @returns {number} Its center's x.
+ */
+function centerOf(node) {
+  const compact = node.kind === 'start' || node.kind === 'end';
+  return (node.x ?? 0) + (compact ? CARD_WIDTH.compact : CARD_WIDTH.wide) / 2;
+}
+
+/**
+ * Which sides an edge leaves and enters by: the most natural route from where its nodes are.
+ * - down the same column: bottom to top
+ * - across, at about the same height: the facing sides
+ * - down to another column: out the side facing it, into the top
+ * - back up (a loop): out and in on the same outer side, around the cards between
+ *
+ * @param {any} from - The source node.
+ * @param {any} to - The target node.
+ * @returns {{ out: string, into: string }} The sides.
+ */
+function sidesOf(from, to) {
+  const dx = centerOf(to) - centerOf(from);
+  const dy = (to.y ?? 0) - (from.y ?? 0);
+  const apart = Math.abs(dx) > CARD_WIDTH.wide * 0.75;
+
+  if (!apart) return dy > 60 ? { out: 'bottom', into: 'top' } : { out: 'right', into: 'right' };
+  const toward = dx > 0 ? 'right' : 'left';
+  const facing = dx > 0 ? 'left' : 'right';
+  if (Math.abs(dy) <= 60) return { out: toward, into: facing };
+  if (dy > 0) return { out: toward, into: 'top' };
+  return { out: facing, into: facing };
+}
+
+/**
+ * Groups items by a key, keeping their order.
+ *
+ * @template T
+ * @param {T[]} items - The items.
+ * @param {(item: T) => string} keyOf - Each item's key.
+ * @returns {Map<string, T[]>} The groups.
+ */
+function groupBy(items, keyOf) {
+  /** @type {Map<string, T[]>} */
+  const groups = new Map();
+  for (const item of items) groups.set(keyOf(item), [...(groups.get(keyOf(item)) ?? []), item]);
+  return groups;
+}
+
+/**
+ * React Flow's edges for a flow, each routed by where its nodes are (see sidesOf). Edges that
+ * share a side of a node are spread along it, and loops each get their own lane, so no two
+ * lines run on top of each other.
  *
  * @param {any} flow - The flow.
  * @param {(edge: any) => object} [extra] - More props for each edge.
  * @returns {any[]} The edges.
  */
 export function toRfEdges(flow, extra = () => ({})) {
-  return flow.edges.map((/** @type {any} */ edge) => ({
+  const byId = new Map(flow.nodes.map((/** @type {any} */ node) => [node.id, node]));
+  /** @type {{ edge: any, out: string, into: string, span: number, shiftOut: number, shiftIn: number, lane: number }[]} */
+  const routed = flow.edges.map((/** @type {any} */ edge) => {
+    const from = byId.get(edge.from);
+    const to = byId.get(edge.to);
+    const sides = from && to ? sidesOf(from, to) : { out: 'bottom', into: 'top' };
+    const span = Math.abs((to?.y ?? 0) - (from?.y ?? 0));
+    return { edge, ...sides, span, shiftOut: 0, shiftIn: 0, lane: 0 };
+  });
+
+  // edges that share a side of a node spread out along it, 12px apart
+  const ends = routed.flatMap((route) => [
+    { route, key: `${route.edge.from}:${route.out}`, end: 'shiftOut' },
+    { route, key: `${route.edge.to}:${route.into}`, end: 'shiftIn' },
+  ]);
+  for (const group of groupBy(ends, (end) => end.key).values()) {
+    group.forEach(({ route, end }, at) => {
+      route[/** @type {'shiftOut' | 'shiftIn'} */ (end)] = (at - (group.length - 1) / 2) * 12;
+    });
+  }
+
+  // loops on the same outer side each get their own lane, the shortest innermost
+  const loops = routed.filter((route) => route.out === route.into);
+  for (const group of groupBy(loops, (route) => route.out).values()) {
+    [...group].sort((a, b) => a.span - b.span).forEach((route, at) => { route.lane = at; });
+  }
+
+  return routed.map(({ edge, out, into, shiftOut, shiftIn, lane }) => ({
     id: edge.id,
     source: edge.from,
     target: edge.to,
+    sourceHandle: out,
+    targetHandle: into,
     type: 'outcome',
-    data: { on: edge.on, max: edge.max },
-    markerEnd: { type: 'arrowclosed', width: 16, height: 16, color: 'var(--border-strong)' },
+    data: { on: edge.on, max: edge.max, side: out, shiftOut, shiftIn, offset: 24 + lane * 18 },
+    markerEnd: {
+      type: 'arrowclosed', width: 16, height: 16, color: OUTCOME_COLOR[edge.on] ?? 'var(--edge)',
+    },
     ...extra(edge),
   }));
 }

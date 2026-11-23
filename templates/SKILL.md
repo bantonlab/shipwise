@@ -15,15 +15,20 @@ exact prompt, which agent to continue, and when a loop has used up its tries. Th
 this command is their request to run it, so you may start agents and run workflow scripts for
 it.
 
-Call the CLI as `npx -y github:bantonlab/shipwise`. If `.claude/shipwise/cli` exists, its one
-line replaces that command (a repo set up with Docker has a `docker run` line there). Use it
-as it is: it already mounts the repo. Every action the CLI prints includes a `next` field holding the
-exact command for reporting back; use it.
+`<cli>` below means `{{SHIPWISE_CLI}}`: shipwise's CLI, pinned to the version that set this
+repo up. Every action the CLI prints includes a `next` field holding the exact command for
+reporting back; use it.
+
+If a `next` command fails because its file is gone (npx's cache was cleared), run the same
+command again with `<cli>` in place of `node …/shipwise.js`: npx downloads that version again.
+If `<cli>` itself fails (offline, or the version can't be fetched), stop and tell the person:
+shipwise's CLI couldn't be fetched, so the run is paused where it was. Rerunning
+`npx github:bantonlab/shipwise` in the repo, then `/shipwise <run>`, picks it up again.
 
 ## Start
 
-The syntax is `/shipwise <workflow> [key=value ...] <task>`. For example:
-`/shipwise build add a dark mode toggle`, or
+The syntax is `/shipwise <workflow> [key=value ...] [task]`. For example:
+`/shipwise build add a dark mode toggle`, `/shipwise build 4`, `/shipwise build`, or
 `/shipwise review base=main the billing page`.
 
 - **No arguments:** run `<cli> list` and show the workflows, one line each, with the syntax.
@@ -33,10 +38,15 @@ The syntax is `/shipwise <workflow> [key=value ...] <task>`. For example:
 - **Otherwise:**
   - The first word is the workflow.
   - Leading `key=value` words are args.
-  - The rest is the **task**, the seed every node works from. Expand it first:
-    - If it names a file or a task in a list (`docs/tasks/0-tasks.md task 8`), read it and use
-      its full text, with the path at the top.
-    - If it refers to this conversation, write out what it means.
+  - The rest is the **task**, the seed every node works from. Usually the repo keeps a task
+    list (`tasks/<you>/tasks.md`), and the CLI handles it:
+    - A task number (`4`, `task 4`, `#4`) runs that task from the person's own list. Pass
+      it as given.
+    - Nothing runs their newest unfinished task. Pass nothing on standard input.
+    - Anything else is added to their list as a new task, and run. Expand it first: if it
+      names a file or a task elsewhere (`docs/tasks/0-tasks.md task 8`), read it and pass its
+      full text, with the path at the top; if it refers to this conversation, write out what it
+      means. Put a short title on the first line.
   - Pass the task on standard input:
     ```
     <cli> start <workflow> [--arg key=value ...] <<'SHIPWISE_TASK'
@@ -73,9 +83,32 @@ its `next` command, and repeat until the action is `done`, `stopped` or `stuck`.
 Between steps, give the person one short line: which node finished and how, and which node is
 next.
 
+## Lessons as you go
+
+The run ends with a retro that sharpens the repo's skills, so note lessons when they appear:
+append one line each to `.claude/shipwise/runs/<run>/lessons.md`, as
+`- <source>: <what happened> → <the change you'd propose>`. Sources:
+
+- **The person at a review:** each change they ask for (a defect that reached them), and any
+  rule they state beyond this task. Follow such a rule for the rest of the run at once.
+- **Reviewers:** a finding that was fixed, a finding the skeptics rejected (in `results` but
+  not `confirmed`), and any `GAP:` line.
+- **Tests and UI review:** a failure, or a fix they had to make.
+
+Don't edit skills during the run; the retro proposes them all in one list.
+
 ## Finish
 
-Summarize in a few lines:
+When the `done` action has a `retro`, follow that file first: it turns the run's lessons into
+proposed edits to the repo's skills, tests and CLAUDE.md, with one approval from the person.
+
+When the `done` action names a `task`, write its result, with the action's `next`
+command: what was done and why in a sentence or two on the first line, then at most three
+lines, each a decision a later task needs to know. The CLI writes it under the task, archives
+older finished tasks, and commits the task list, with the retro's edits passed as
+`--also <path>` (unless the repo turned commits off). Don't write the task file yourself.
+
+Then summarize in a few lines:
 - what changed and what was committed (hashes)
 - decisions the person might make differently
 - what's left for them to check

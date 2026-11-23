@@ -25,3 +25,5 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run check
+      # the page ships prebuilt: ui/dist/ must match ui/src/
+      - run: npm run build:ui && git diff --exit-code -- ui/dist

@@ -399,3 +399,22 @@ export function nearestBox(boxes, point, reach) {
   }
   return best;
 }
+
+/**
+ * The connection point of a card nearest a point: the middle of the side that faces it.
+ *
+ * @param {{ x: number, y: number, width: number, height: number }} box - The card.
+ * @param {{ x: number, y: number }} point - Where the connection comes from.
+ * @returns {{ x: number, y: number, side: 'top' | 'right' | 'bottom' | 'left' }} The point.
+ */
+export function nearestSide(box, point) {
+  const sides = /** @type {const} */ ([
+    { side: 'top', x: box.x + box.width / 2, y: box.y },
+    { side: 'right', x: box.x + box.width, y: box.y + box.height / 2 },
+    { side: 'bottom', x: box.x + box.width / 2, y: box.y + box.height },
+    { side: 'left', x: box.x, y: box.y + box.height / 2 },
+  ]);
+  return sides.reduce((best, each) => (
+    Math.hypot(each.x - point.x, each.y - point.y) < Math.hypot(best.x - point.x, best.y - point.y) ? each : best
+  ));
+}

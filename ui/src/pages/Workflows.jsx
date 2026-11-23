@@ -6,8 +6,8 @@
  * you can do there.
  */
 import {
-  Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, ReactFlowProvider, ViewportPortal,
-  useConnection, useEdgesState, useNodesState, useReactFlow,
+  Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, ReactFlowProvider, getBezierPath,
+  useEdgesState, useNodes, useNodesState, useReactFlow,
 } from '@xyflow/react';
 import {
   AlertTriangle, Check, CheckCircle2, Copy, CornerDownRight, FileCode2, GitBranch, Maximize, Plus, Save, Trash2, Workflow,
@@ -18,15 +18,16 @@ import { ContextMenu } from '../components/context-menu.jsx';
 import { EdgeInspector, FlowSettings, NodeInspector } from '../components/inspector.jsx';
 import { Button, CopyCommand, Empty, Input, Textarea } from '../components/ui.jsx';
 import {
-  addAfter, copyOf, freeBranches, freeId, freeSpot, insertOnEdge, nearestBox, newNode, nextOutcome, nodeAfter, outcomesFor,
-  problemsOf, starterFlow,
+  addAfter, copyOf, freeBranches, freeId, freeSpot, insertOnEdge, nearestBox, nearestSide, newNode, nextOutcome, nodeAfter,
+  outcomesFor, problemsOf, starterFlow,
 } from '../flow.js';
 import { api, cx, messageOf } from '../lib.js';
 
 const PALETTE = ['agent', 'parallel', 'command', 'gate', 'end'];
 const DRAG_TYPE = 'application/x-shipwise-node';
-/** How far from a card a connection dropped in the open still snaps to it, in flow units. */
-const SNAP_REACH = 120;
+/** How far outside a card a dropped connection still snaps to it, in flow units: none, so only
+ * a drop on the card itself counts. */
+const SNAP_REACH = 0;
 
 /**
  * The cards a connection from a node can snap to, as boxes: every other card but the start.
@@ -48,26 +49,40 @@ function snapBoxes(nodes, from) {
 }
 
 /**
- * While a connection is dragged in the open, a ring around the card it will snap to on drop.
+ * The line drawn while a connection is dragged. Over a card (but not on one of its
+ * connection points), it snaps to that card's point nearest the card it comes from, and rings
+ * the card, showing where a drop will connect.
  *
- * @param {object} props - Its props.
- * @param {any[]} props.nodes - React Flow's nodes, as measured.
- * @returns {import('react').ReactNode} The ring, or nothing.
+ * @param {import('@xyflow/react').ConnectionLineComponentProps} props - React Flow's props;
+ *   the points are in flow coordinates.
+ * @returns {import('react').ReactNode} The line.
  */
-function SnapTarget({ nodes }) {
-  const connection = useConnection();
-  if (!connection.inProgress || connection.toHandle) return null;
-  const boxes = snapBoxes(nodes, connection.fromNode.id);
-  const target = boxes.find((box) => box.id === nearestBox(boxes, connection.to, SNAP_REACH));
-  if (!target) return null;
+function SnapLine({ fromNode, fromX, fromY, fromPosition, toX, toY, toPosition, toHandle }) {
+  const nodes = useNodes();
+  const boxes = toHandle ? [] : snapBoxes(nodes, fromNode.id);
+  const target = boxes.find((box) => box.id === nearestBox(boxes, { x: toX, y: toY }, SNAP_REACH));
+  const end = target ? nearestSide(target, { x: fromX, y: fromY }) : { x: toX, y: toY, side: toPosition };
+  const [path] = getBezierPath({
+    sourceX: fromX, sourceY: fromY, sourcePosition: fromPosition, targetX: end.x, targetY: end.y, targetPosition: /** @type {any} */ (end.side),
+  });
 
   return (
-    <ViewportPortal>
-      <div
-        className="pointer-events-none absolute rounded-[16px] border-2 border-accent shadow-[0_0_0_4px_var(--ring)]"
-        style={{ transform: `translate(${target.x - 5}px, ${target.y - 5}px)`, width: target.width + 10, height: target.height + 10 }}
-      />
-    </ViewportPortal>
+    <g>
+      {target && (
+        <rect
+          x={target.x - 5}
+          y={target.y - 5}
+          width={target.width + 10}
+          height={target.height + 10}
+          rx={16}
+          fill="none"
+          stroke="var(--accent)"
+          strokeWidth={2}
+        />
+      )}
+      <path d={path} fill="none" stroke="var(--accent)" strokeWidth={1.75} />
+      {target && <circle cx={end.x} cy={end.y} r={4} fill="var(--accent)" />}
+    </g>
   );
 }
 
@@ -244,6 +259,8 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
   const [edges, setEdges, onEdgesChange] = useEdgesState(/** @type {any[]} */ ([]));
   const { screenToFlowPosition, setViewport } = useReactFlow();
   const wrapper = useRef(/** @type {HTMLDivElement | null} */ (null));
+  // while a line's arrow end is being dragged to another card
+  const moving = useRef(false);
 
   useEffect(() => {
     api(`flows/${name}`)
@@ -287,6 +304,8 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
     });
     setEdges(() => toRfEdges(draft).map((edge) => ({
       ...edge,
+      // a line's arrow end can be dragged to another card; where it starts is its outcome
+      reconnectable: 'target',
       selected: selection?.type === 'edge' && selection.id === edge.id,
     })));
     void all;
@@ -402,6 +421,31 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
     const id = freeId(draft.edges.map((/** @type {any} */ e) => e.id), 'e');
     update((flow) => { flow.edges.push({ id, from: source, to: target, on }); });
     setSelection({ type: 'edge', id });
+  };
+
+  /**
+   * The card a connection dropped off any connection point snaps to: the one under the pointer.
+   *
+   * @param {MouseEvent | TouchEvent} event - The drop.
+   * @param {string} from - The node the connection comes from.
+   * @returns {string | null} The card's id, or null.
+   */
+  const snapTarget = (event, from) => {
+    const { clientX, clientY } = 'changedTouches' in event ? event.changedTouches[0] : event;
+    return nearestBox(snapBoxes(nodes, from), screenToFlowPosition({ x: clientX, y: clientY }), SNAP_REACH);
+  };
+
+  /**
+   * Points an edge at another node, when its arrow end is dragged there.
+   *
+   * @param {string} edgeId - The edge.
+   * @param {string | null | undefined} target - The new target.
+   */
+  const retarget = (edgeId, target) => {
+    const edge = draft.edges.find((/** @type {any} */ e) => e.id === edgeId);
+    if (!edge || !target || target === edge.from || target === edge.to) return;
+    update((flow) => { flow.edges.find((/** @type {any} */ e) => e.id === edgeId).to = target; });
+    setSelection({ type: 'edge', id: edgeId });
   };
 
   /**
@@ -664,20 +708,35 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
               setSelection(null);
             })}
             onConnect={({ source, sourceHandle, target }) => connect(source, sourceHandle, target)}
-            onConnectEnd={(_event, state) => {
-              // dropped in the open, not on a connection point: snap to the nearest card in reach
-              if (state.isValid || !state.fromNode || !state.to) return;
-              const target = nearestBox(snapBoxes(nodes, state.fromNode.id), state.to, SNAP_REACH);
+            onConnectEnd={(event, state) => {
+              // dropped on a card but not on a connection point: connect to that card
+              // (the state's own "to" is in pixels from the canvas's corner here, so use the event's)
+              // a line's end being moved is handled by onReconnectEnd instead
+              if (moving.current || state.isValid || !state.fromNode) return;
+              const target = snapTarget(event, state.fromNode.id);
               if (target) connect(state.fromNode.id, state.fromHandle?.id ?? null, target);
             }}
-            connectionRadius={30}
+            onReconnectStart={() => { moving.current = true; }}
+            onReconnect={(edge, connection) => retarget(edge.id, connection.target)}
+            onReconnectEnd={(event, edge, _end, state) => {
+              moving.current = false;
+              // dropped on a card but not on a connection point: that card, as for a new line
+              if (state.isValid || !state.fromNode) return;
+              const target = snapTarget(event, state.fromNode.id);
+              if (target) retarget(edge.id, target);
+            }}
+            reconnectRadius={10}
+            // a selected line draws above the cards, so its arrow end can be grabbed over the
+            // target's connection point (unselected, that spot starts a new line)
+            elevateEdgesOnSelect
+            connectionRadius={12}
+            connectionLineComponent={SnapLine}
             deleteKeyCode={['Backspace', 'Delete']}
             minZoom={0.25}
             maxZoom={1.5}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="var(--grid)" />
-            <SnapTarget nodes={nodes} />
             <Controls showInteractive={false} position="bottom-left" />
             <MiniMap
               pannable

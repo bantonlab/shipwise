@@ -7,12 +7,13 @@ import * as xyflow from '@xyflow/react';
 import {
   Bot, CheckCircle2, Circle, CircleAlert, CircleDot, Flag, Hand, Layers, Loader2, Play, SquareTerminal,
 } from 'lucide-react';
+import { useEffect } from 'react';
 import { skillsOf } from '../flow.js';
 import { cx } from '../lib.js';
 
 // @xyflow/react exports a Handle type as well as the component; TypeScript picks the type for
 // a named import in JavaScript, so the components come from the namespace
-const { BaseEdge, EdgeLabelRenderer, getSmoothStepPath } = xyflow;
+const { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, useUpdateNodeInternals } = xyflow;
 /**
  * A handle's props, as this file uses them.
  *
@@ -31,6 +32,8 @@ const SIDES = /** @type {const} */ (['top', 'right', 'bottom', 'left']);
 
 /** A card's width on the canvas: start and end are narrower. */
 const CARD_WIDTH = { wide: 260, compact: 200 };
+/** About how tall a card is, for keeping lines out from behind cards. */
+const CARD_HEIGHT = 90;
 
 /**
  * How each node kind looks.
@@ -181,13 +184,19 @@ function StateIcon({ state }) {
  * A node on the canvas.
  *
  * @param {object} props - React Flow's props.
+ * @param {string} props.id - The node's id.
  * @param {any} props.data - { node, byId, problems?, state?, visits?, branches? }; branches are
  *   the outcomes to offer as tabs to drag from, in the editor only.
  * @param {boolean} [props.selected] - Whether it's selected.
  * @returns {import('react').ReactNode} The card.
  */
-export function FlowNodeCard({ data, selected }) {
+export function FlowNodeCard({ id, data, selected }) {
   const { node, byId, problems, state, visits, branches } = data;
+  // React Flow measures a card's connection points once; a tab that appears later (its edge
+  // was deleted) can't be dragged from until the card is measured again
+  const updateNodeInternals = useUpdateNodeInternals();
+  const tabs = branches?.join(',') ?? '';
+  useEffect(() => { updateNodeInternals(id); }, [id, tabs, updateNodeInternals]);
   const meta = KIND_META[node.kind] ?? KIND_META.agent;
   const Icon = meta.icon;
   const compact = node.kind === 'start' || node.kind === 'end';
@@ -284,6 +293,32 @@ function labelAt(side, x, y) {
 }
 
 /**
+ * The path of a line that leaves sideways, climbs (or drops) at x = cx, and enters its target
+ * sideways: three straight legs joined by two evenly rounded corners.
+ *
+ * @param {number} sx - Where it starts.
+ * @param {number} sy - Where it starts.
+ * @param {number} cx - Where it climbs.
+ * @param {number} tx - Where it ends.
+ * @param {number} ty - Where it ends.
+ * @returns {string} The SVG path.
+ */
+function climbPath(sx, sy, cx, tx, ty) {
+  const r = Math.min(14, Math.abs(cx - sx), Math.abs(tx - cx), Math.abs(ty - sy) / 2);
+  const out = Math.sign(cx - sx) || 1;
+  const over = Math.sign(tx - cx) || 1;
+  const up = Math.sign(ty - sy) || 1;
+  return [
+    `M ${sx},${sy}`,
+    `L ${cx - out * r},${sy}`,
+    `Q ${cx},${sy} ${cx},${sy + up * r}`,
+    `L ${cx},${ty - up * r}`,
+    `Q ${cx},${ty} ${cx + over * r},${ty}`,
+    `L ${tx},${ty}`,
+  ].join(' ');
+}
+
+/**
  * An edge, coloured by its outcome and labelled with it unless it's a plain "next".
  *
  * @param {any} props - React Flow's edge props.
@@ -297,12 +332,23 @@ export function OutcomeEdge(props) {
   const [sx, sy] = along(sourcePosition, sourceX, sourceY, data?.shiftOut ?? 0);
   let [tx, ty] = along(targetPosition, targetX, targetY, data?.shiftIn ?? 0);
   // a drop to a card a little to one side (a narrow start card above a wide one) goes straight
-  if (sourcePosition === 'bottom' && targetPosition === 'top' && Math.abs(tx - sx) <= 40) tx = sx;
-  const [path] = getSmoothStepPath({
-    sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, sourcePosition, targetPosition,
-    borderRadius: 14,
-    offset: data?.offset ?? 24,
-  });
+  const down = sourcePosition === 'bottom' && targetPosition === 'top';
+  if (down && Math.abs(tx - sx) <= 40) tx = sx;
+  // between cards close together, corners shrink to fit the gap rather than curl back on it
+  const gap = down ? ty - sy : Infinity;
+  // a line up to another column climbs in a gap beside its source or target (see toRfEdges)
+  const climbX = data?.climbX;
+  const [path] = climbX !== undefined
+    ? [climbPath(sx, sy, climbX, tx, ty)]
+    : getSmoothStepPath({
+      sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, sourcePosition, targetPosition,
+      borderRadius: Math.max(0, Math.min(14, gap / 4)),
+      offset: Math.max(0, Math.min(data?.offset ?? 24, gap / 2)),
+    });
+  // a climbing line is labelled on its long leg into the target, clear of the climb
+  const labelTransform = climbX !== undefined
+    ? labelAt(tx > climbX ? 'right' : 'left', climbX, ty)
+    : labelAt(data?.side ?? 'bottom', sx, sy);
   const label = on === 'next' ? null : `${on}${data?.max ? ` · max ${data.max}` : ''}`;
   const color = OUTCOME_COLOR[on];
 
@@ -323,7 +369,7 @@ export function OutcomeEdge(props) {
               OUTCOME_TONE[on] ?? 'text-muted bg-panel border-border',
               selected && 'ring-3 ring-[var(--ring)]',
             )}
-            style={{ transform: labelAt(data?.side ?? 'bottom', sx, sy), opacity: style?.opacity }}
+            style={{ transform: labelTransform, opacity: style?.opacity }}
           >
             {label ?? 'next'}
           </div>
@@ -354,14 +400,34 @@ export function toRfNodes(flow, extra = () => ({})) {
 }
 
 /**
+ * A node's width on the canvas.
+ *
+ * @param {any} node - The flow node.
+ * @returns {number} Its width.
+ */
+function widthOf(node) {
+  return node.kind === 'start' || node.kind === 'end' ? CARD_WIDTH.compact : CARD_WIDTH.wide;
+}
+
+/**
+ * The x of a node's left or right side.
+ *
+ * @param {any} node - The flow node.
+ * @param {string} side - left or right.
+ * @returns {number} The side's x.
+ */
+function sideX(node, side) {
+  return (node.x ?? 0) + (side === 'right' ? widthOf(node) : 0);
+}
+
+/**
  * A node's horizontal center on the canvas.
  *
  * @param {any} node - The flow node.
  * @returns {number} Its center's x.
  */
 function centerOf(node) {
-  const compact = node.kind === 'start' || node.kind === 'end';
-  return (node.x ?? 0) + (compact ? CARD_WIDTH.compact : CARD_WIDTH.wide) / 2;
+  return (node.x ?? 0) + widthOf(node) / 2;
 }
 
 /**
@@ -369,7 +435,9 @@ function centerOf(node) {
  * - down the same column: bottom to top
  * - across, at about the same height: the facing sides
  * - down to another column: out the side facing it, into the top
- * - back up (a loop): out and in on the same outer side, around the cards between
+ * - up to another column: out the side facing it, up the gap beside the source (or beside the
+ *   target, when a card is in the way), into the side facing back
+ * - back up the same column (a loop): out and in on the right, around the cards between
  *
  * @param {any} from - The source node.
  * @param {any} to - The target node.
@@ -383,9 +451,8 @@ function sidesOf(from, to) {
   if (!apart) return dy > 60 ? { out: 'bottom', into: 'top' } : { out: 'right', into: 'right' };
   const toward = dx > 0 ? 'right' : 'left';
   const facing = dx > 0 ? 'left' : 'right';
-  if (Math.abs(dy) <= 60) return { out: toward, into: facing };
-  if (dy > 0) return { out: toward, into: 'top' };
-  return { out: facing, into: facing };
+  if (dy > 60) return { out: toward, into: 'top' };
+  return { out: toward, into: facing };
 }
 
 /**
@@ -414,7 +481,7 @@ function groupBy(items, keyOf) {
  */
 export function toRfEdges(flow, extra = () => ({})) {
   const byId = new Map(flow.nodes.map((/** @type {any} */ node) => [node.id, node]));
-  /** @type {{ edge: any, out: string, into: string, span: number, shiftOut: number, shiftIn: number, lane: number }[]} */
+  /** @type {{ edge: any, out: string, into: string, span: number, shiftOut: number, shiftIn: number, lane: number, climbX?: number }[]} */
   const routed = flow.edges.map((/** @type {any} */ edge) => {
     const from = byId.get(edge.from);
     const to = byId.get(edge.to);
@@ -440,14 +507,39 @@ export function toRfEdges(flow, extra = () => ({})) {
     [...group].sort((a, b) => a.span - b.span).forEach((route, at) => { route.lane = at; });
   }
 
-  return routed.map(({ edge, out, into, shiftOut, shiftIn, lane }) => ({
+  // lines up to another column climb in the gap beside their source, or beside their target
+  // when a card stands in the source's gap; those into the same side of a card each get their
+  // own lane, the shortest nearest
+  const climbs = routed.filter((route) => route.span > 60 && route.out !== route.into
+    && ['left', 'right'].includes(route.out) && ['left', 'right'].includes(route.into));
+  for (const group of groupBy(climbs, (route) => `${route.edge.to}:${route.into}`).values()) {
+    [...group].sort((a, b) => a.span - b.span).forEach((route, at) => {
+      const from = byId.get(route.edge.from);
+      const to = byId.get(route.edge.to);
+      const lane = 24 + at * 14;
+      const besideSource = sideX(from, route.out) + (route.out === 'right' ? lane : -lane);
+      const besideTarget = sideX(to, route.into) + (route.into === 'right' ? lane : -lane);
+      const [top, bottom] = [Math.min(from.y ?? 0, to.y ?? 0), Math.max(from.y ?? 0, to.y ?? 0) + CARD_HEIGHT];
+      /**
+       * Whether a card other than the two stands across an upright line at x.
+       *
+       * @param {number} x - The line's x.
+       * @returns {boolean} True when one does.
+       */
+      const blocked = (x) => flow.nodes.some((/** @type {any} */ n) => n !== from && n !== to
+        && x > (n.x ?? 0) && x < (n.x ?? 0) + widthOf(n) && (n.y ?? 0) < bottom && (n.y ?? 0) + CARD_HEIGHT > top);
+      route.climbX = blocked(besideSource) && !blocked(besideTarget) ? besideTarget : besideSource;
+    });
+  }
+
+  return routed.map(({ edge, out, into, shiftOut, shiftIn, lane, climbX }) => ({
     id: edge.id,
     source: edge.from,
     target: edge.to,
     sourceHandle: out,
     targetHandle: into,
     type: 'outcome',
-    data: { on: edge.on, max: edge.max, side: out, shiftOut, shiftIn, offset: 24 + lane * 18 },
+    data: { on: edge.on, max: edge.max, side: out, shiftOut, shiftIn, offset: 24 + lane * 18, climbX },
     markerEnd: {
       type: 'arrowclosed', width: 16, height: 16, color: OUTCOME_COLOR[edge.on] ?? 'var(--edge)',
     },

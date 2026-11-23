@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { checkFlow } from '../lib/flow.js';
-import { addAfter, freeBranches, insertOnEdge, nearestBox, newNode, placeholdersFor } from '../ui/src/flow.js';
+import {
+  addAfter, freeBranches, insertOnEdge, nearestBox, nearestSide, newNode, placeholdersFor,
+} from '../ui/src/flow.js';
 import { PKG } from './helpers.js';
 
 /**
@@ -52,13 +54,21 @@ test('a card offers only the branches it has no edge for, and adding after one u
   assert.ok(!flow.edges.some((/** @type {any} */ e) => e.to === added.id), 'a gate with both outcomes used gets no new edge');
 });
 
-test('a connection dropped near cards snaps to the closest one in reach, and to none out of reach', () => {
+test('a connection dropped on a card connects to it, and one dropped beside a card to none', () => {
   const boxes = [
     { id: 'a', x: 0, y: 0, width: 260, height: 90 },
     { id: 'b', x: 0, y: 150, width: 260, height: 90 },
   ];
 
-  assert.equal(nearestBox(boxes, { x: 100, y: 40 }, 120), 'a', 'inside a card');
-  assert.equal(nearestBox(boxes, { x: 100, y: 130 }, 120), 'b', 'between two, nearer the second');
-  assert.equal(nearestBox(boxes, { x: 500, y: 40 }, 120), null, 'too far from both');
+  assert.equal(nearestBox(boxes, { x: 100, y: 40 }, 0), 'a', 'on a card');
+  assert.equal(nearestBox(boxes, { x: 100, y: 130 }, 0), null, 'in the gap between two');
+  assert.equal(nearestBox(boxes, { x: 270, y: 40 }, 0), null, 'just beside a card');
+});
+
+test('a snapped connection lands on the side of the card that faces the card it comes from', () => {
+  const box = { x: 0, y: 200, width: 260, height: 90 };
+
+  assert.equal(nearestSide(box, { x: 130, y: 50 }).side, 'top', 'from above');
+  assert.equal(nearestSide(box, { x: 600, y: 245 }).side, 'right', 'from the right');
+  assert.equal(nearestSide(box, { x: 130, y: 500 }).side, 'bottom', 'from below');
 });

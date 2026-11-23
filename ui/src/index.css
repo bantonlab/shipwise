@@ -108,14 +108,23 @@ body {
   --xy-controls-button-background-color-hover: var(--hover); --xy-controls-button-color: var(--muted);
   --xy-controls-button-border-color: var(--border); --xy-attribution-background-color: transparent; }
 .react-flow__controls { box-shadow: var(--shadow); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-.react-flow__handle { width: 9px; height: 9px; border-width: 1.5px; transition: transform .12s, border-color .12s; }
-.react-flow__handle:hover { transform: scale(1.35); border-color: var(--accent); }
+.react-flow__handle { width: 9px; height: 9px; border-width: 1.5px; }
+/* a card's side points grow in place (by size: React Flow centres them on the edge with a
+   percentage transform, which a scale would throw off) and have a wide invisible grab area, so
+   they're easy to drag from */
+.react-flow__handle:not(.outcome-handle)::before { content: ''; position: absolute; inset: -10px; border-radius: 9999px; }
+.react-flow__node:hover .react-flow__handle:not(.outcome-handle) { width: 11px; height: 11px; }
+.react-flow__node .react-flow__handle:not(.outcome-handle):hover {
+  width: 15px; height: 15px; border-color: var(--accent); background-color: var(--accent); cursor: crosshair;
+}
 /* each edge is coloured by its outcome (OutcomeEdge sets --edge-color); hover and selection thicken it */
 .react-flow__edge-path { stroke: var(--edge-color, var(--edge)); stroke-width: 1.5; }
 .react-flow__edge:hover .react-flow__edge-path,
 .react-flow__edge.selected .react-flow__edge-path { stroke-width: 2.75; }
+/* a selected line shows a ring at its arrow end: drag it to point the line elsewhere */
+.react-flow__edge.selected .react-flow__edgeupdater-target { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; cursor: grab; }
 /* connection points show on a hovered card, or while connecting; arrowheads show direction */
-.react-flow__handle { opacity: 0; transition: opacity .15s; }
+.react-flow__handle { opacity: 0; transition: opacity .15s, width .12s, height .12s, border-color .12s, background-color .12s; }
 .react-flow__node:hover .react-flow__handle,
 .react-flow.connecting .react-flow__handle { opacity: 1; }
 .react-flow.read-only .react-flow__handle { opacity: 0; }

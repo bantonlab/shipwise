@@ -47,7 +47,7 @@ the diff, so never commit.
    - `shp-review-data` and `shp-review-frontend`: the real conventions
    Delete skills for areas the repo doesn't have, after checking that no workflow names them:
    `grep -l '"<name>"' .claude/shipwise/workflows/*.json`.
-4. **Check the workflows.** Run `npx -y github:bantonlab/shipwise#40d34cfbea13e4a396764511c884293360a0e8e1 check`. If you deleted a skill a
+4. **Check the workflows.** Run `npx -y github:bantonlab/shipwise#0eef256d584cbf7f467e16a273c4b7f792d5522c check`. If you deleted a skill a
    default workflow uses, take it out of that workflow: remove its name from the node's
    `"skills"` list (or the node's `"skill"` line, in older workflows), or the reviewer from a
    parallel node's `agents`. Change nothing else in the workflow

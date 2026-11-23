@@ -127,3 +127,20 @@ test('a description written as a YAML block is read as one line', () => {
     '---\nname: docs\ndescription: >-\n  Write docs in the house\n  style.\nlicense: MIT\n---\nBody\n');
   assert.deepEqual(repoSkills(root), [{ name: 'docs', description: 'Write docs in the house style.' }]);
 });
+
+test('a personal skill is offered even when a copy of it sits deeper in ~/.claude/skills', () => {
+  const config = tempDir();
+  skill(path.join(config, 'skills', 'docs-style'), 'the one Claude Code loads');
+  // Claude's synced skills land in a nested folder Claude Code doesn't load by name
+  skill(path.join(config, 'skills', 'synced', 'account-id', 'docs-style'), 'a synced copy');
+
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  try {
+    const offered = pickerSkills(tempRepo()).filter((each) => each.source !== 'repo');
+    assert.deepEqual(offered, [{ name: 'docs-style', description: 'the one Claude Code loads', source: 'personal', typedOnly: false }]);
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = before;
+  }
+});

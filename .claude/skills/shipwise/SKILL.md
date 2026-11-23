@@ -15,7 +15,7 @@ exact prompt, which agent to continue, and when a loop has used up its tries. Th
 this command is their request to run it, so you may start agents and run workflow scripts for
 it.
 
-`<cli>` below means `npx -y github:bantonlab/shipwise#40d34cfbea13e4a396764511c884293360a0e8e1`: shipwise's CLI, pinned to the version that set this
+`<cli>` below means `npx -y github:bantonlab/shipwise#0eef256d584cbf7f467e16a273c4b7f792d5522c`: shipwise's CLI, pinned to the version that set this
 repo up. Every action the CLI prints includes a `next` field holding the exact command for
 reporting back; use it.
 

@@ -1,78 +1,79 @@
 #!/usr/bin/env node
 /**
- * shipwise: installs /shipwise and /shipwise-setup into a repo, and reports on their runs.
- * The work itself happens in Claude Code: /shipwise-setup once, then /shipwise for each task.
+ * shipwise: workflows for Claude Code, drawn on a canvas and kept in the repo they're for.
  *
- *   shipwise init [--force]
- *       Add shipwise to this repo: the 3 commands, agents, Stop hook, starter skills, rubric
- *       and CLAUDE.md section. Nothing is committed.
+ *   shipwise [--port <n>] [--no-open] [--docker]
+ *       In a repo: set it up the first time (as init does), then open the page.
  *
- *   shipwise upgrade [--to <tag>] [--force]
- *       Update shipwise's own files to the newest (or a given) version. Files edited in the
- *       repo are kept, with the new version in shipwise/local/upgrade/ to merge. The repo's
- *       skills, rubric, tasks and scores are never touched.
+ *   shipwise init
+ *       Add to this repo: the /shipwise command, which runs a workflow on a task in Claude Code
+ *       (/shipwise build <task>), /shipwise-setup, starter skills in .claude/skills/, and default
+ *       workflows in .claude/shipwise/workflows/. Keeps what the repo already has; updates
+ *       shipwise's own two commands. Gitignores run records.
  *
- *   shipwise skills [--installed | --resolve | --update]
- *       The skills /shipwise can use, and where each is read from. --installed lists the
- *       skills on this machine by pack; --update refetches packs from GitHub.
+ *   shipwise ui [--port <n>] [--no-open] [--docker]
+ *       Open the canvas, runs and sessions, on 127.0.0.1 behind a one-time link. --docker runs
+ *       it in a container that can write only the workflow folders.
  *
- *   shipwise override <name | pack:name> [--force]
- *       Copy a skill from outside the repo (gstack, pstack, …) into shipwise/skills/ so it
- *       can be changed for this repo. The copy then wins over the original.
+ *   shipwise import <pack | pack:skill | owner/repo | folder> [--only a,b] [--force]
+ *       Copy skills into .claude/skills/ for workflows to use: an installed pack such as
+ *       gstack or pstack, one skill of it, a GitHub repo, or a folder. Instruction files only.
+ *   shipwise skills              The repo's skills, and the packs installed on this machine.
+ *   shipwise list                The repo's workflows.
+ *   shipwise check [name]        Check the workflows (or one); exits 1 on errors.
  *
- *   shipwise import <pack | pack:skill | owner/repo | URL | path> [--as <pack>] [--only a,b]
- *       Record a pack in shipwise/packs.json so every teammate's /shipwise can use it,
- *       fetched from GitHub when it isn't installed. Installed skills are used without it.
+ *   Used by the /shipwise command in Claude Code, which conducts a run node by node:
+ *   shipwise start <workflow> [--arg key=value ...]   (the task on stdin, or --task <text>)
+ *   shipwise next <run> --node <id> [--agent-id <id>] [--exit-code <n>]
+ *                 [--outcome approved|changes] [--feedback <text>]   (the reply on stdin)
+ *   shipwise status [run]        A run's current action, or the recent runs.
+ *   shipwise goto <run> <node>   Send a stuck run to a node.
+ *   shipwise stop <run>          End a run.
  *
- *   shipwise tasks [--tidy]      Your tasks. --tidy numbers new ones and archives finished ones.
- *   shipwise status              Runs in progress, the measures, and recent scores.
- *   shipwise report [--no-open]  Write shipwise/local/report.html and open it.
- *   shipwise doctor              Check the install.
  *   shipwise version
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import {
+  currentAction, gotoNode, listFlows, listShipwiseRuns, readFlow, record, startRun, stopRun,
+} from '../lib/engine.js';
 import { errorMessage } from '../lib/errors.js';
-import { PKG, doctor, install, upgrade } from '../lib/install.js';
-import { renderReport } from '../lib/report.js';
-import {
-  declarePack,
-  fetchPack,
-  installedSkills,
-  overrideSkill,
-  readPacks,
-  resolveSkills,
-} from '../lib/skills.js';
-import { duplicateTasks, listTasks, tidyTasks } from '../lib/tasks.js';
-import {
-  DIR,
-  accuracy,
-  git,
-  listRuns,
-  overall,
-  readRubric,
-  readScores,
-  repoRoot,
-  userSlug,
-} from '../lib/runs.js';
+import { CLI_FILE, FLOWS_DIR, NPX, RUNS_DIR, checkFlow } from '../lib/flow.js';
+import { claudeConfigDir, projectSlug } from '../lib/runs.js';
+import { SKILLS_DIR, importSkills, installedSkills, repoSkills } from '../lib/skills.js';
+import { DEFAULT_PORT, startUi } from '../lib/ui.js';
+import { WORKFLOWS_DIR, listWorkflows, readWorkflow } from '../lib/workflows.js';
 
-// ---------------------------------------------------------------------------------------------
-// Setup and the repo's wrapper
+const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const VERSION = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8')).version;
+const TEMPLATES = path.join(PKG, 'templates');
 
-const MANIFEST = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8'));
-const VERSION = MANIFEST.version;
+/** shipwise's own commands: template file → where it goes in the repo. Init keeps them current. */
+const COMMAND_FILES = {
+  'SKILL.md': `${SKILLS_DIR}/shipwise/SKILL.md`,
+  'commands/shipwise/skill-writing.md': `${SKILLS_DIR}/shipwise/skill-writing.md`,
+  'commands/shipwise-setup/SKILL.md': `${SKILLS_DIR}/shipwise-setup/SKILL.md`,
+};
+
+/** What init adds to .gitignore: run records are local. */
+const IGNORED = [`/${RUNS_DIR}/`];
+
+/** Whether this runs in the shipwise image, whose Dockerfile sets it. */
+const IN_DOCKER = process.env.SHIPWISE_IN_DOCKER === '1';
+
+/** The image this one was published as, for the CLI line init writes from inside it. */
+const IMAGE = process.env.SHIPWISE_IMAGE || 'ghcr.io/bantonlab/shipwise:latest';
 
 /**
- * Where the repo's wrapper fetches shipwise from: a pinned git tag, or this checkout when
- * developing locally.
+ * The CLI line init writes to CLI_FILE from inside the image. The repo is mounted at its own
+ * path, so run records and paths match the host's.
  */
-const SOURCE = process.env.SHIPWISE_SOURCE
-  ?? (fs.existsSync(path.join(PKG, '.git'))
-    ? `local:${PKG}`
-    : `${MANIFEST.shipwise.source}#v${VERSION}`);
+const DOCKER_CLI = 'docker run --rm -i --user "$(id -u):$(id -g)" -e CLAUDE_CODE_SESSION_ID '
+  + '-v "$(git rev-parse --show-toplevel):$(git rev-parse --show-toplevel)" -w "$PWD" ';
 
 /**
  * Prints an error and exits with status 1.
@@ -86,605 +87,590 @@ function die(msg) {
 }
 
 /**
- * Runs a step that may throw, and exits with its message when it does.
+ * The root of the git repo the command runs in, or exits when there isn't one.
+ *
+ * SHIPWISE_ROOT names it instead. Without git (the Docker image has none), it's the nearest
+ * folder up from here that has a .git.
+ *
+ * @returns {string} The repo root.
+ */
+function findRepoRoot() {
+  return repoRoot() ?? die(IN_DOCKER
+    ? 'no git repository here: mount your repo at its own path, with -v "$PWD:$PWD" -w "$PWD"'
+    : 'not inside a git repository');
+}
+
+/**
+ * The root of the git repo the command runs in, as findRepoRoot finds it.
+ *
+ * @returns {string | null} The root, or null outside a repo.
+ */
+function repoRoot() {
+  if (process.env.SHIPWISE_ROOT) return process.env.SHIPWISE_ROOT;
+
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  if (git.status === 0) return git.stdout.trim();
+  for (let dir = process.cwd(); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * Whether the command runs inside a git repo.
+ *
+ * @returns {boolean} True in a repo.
+ */
+function inRepo() {
+  return repoRoot() !== null;
+}
+
+/**
+ * Opens a file or URL in its default app, without waiting or failing when it can't.
+ *
+ * @param {string} target - What to open.
+ */
+function openInBrowser(target) {
+  /** @type {Record<string, string>} */
+  const openers = { darwin: 'open', win32: 'explorer' };
+  try {
+    spawn(openers[process.platform] ?? 'xdg-open', [target], { stdio: 'ignore', detached: true })
+      .on('error', () => {})
+      .unref();
+  } catch {
+    // printing the link is enough
+  }
+}
+
+/**
+ * Runs a function, turning what it throws into a clean error exit.
  *
  * @template T
- * @param {() => T} step - The step to run.
- * @returns {T} What the step returned.
+ * @param {() => T} fn - The function.
+ * @returns {T} What it returned.
  */
-function orDie(step) {
+function attempt(fn) {
   try {
-    return step();
+    return fn();
   } catch (err) {
     return die(errorMessage(err));
   }
 }
 
-/**
- * The root of the git repo the command runs in, or exits when there isn't one.
- *
- * @returns {string} The repo root.
- */
-function findRepoRoot() {
-  return repoRoot(process.cwd()) ?? die('not inside a git repository');
-}
-
-/**
- * The committed shipwise/cli wrapper, which runs the version this repo is pinned to.
- *
- * It honours SHIPWISE_HOME so a developer can point any repo at their own checkout without
- * changing the committed file.
- *
- * @returns {string} The shell script.
- */
-function wrapperScript() {
-  const run = SOURCE.startsWith('local:')
-    ? `exec node "${SOURCE.slice('local:'.length)}/bin/shipwise.js" "$@"`
-    : `exec npx -y "${SOURCE}" "$@"`;
-
-  return [
-    '#!/usr/bin/env sh',
-    `# Runs shipwise ${VERSION}. To upgrade: ./shipwise/cli upgrade`,
-    '# SHIPWISE_HOME=<path to a checkout> runs a local copy instead.',
-    'if [ -n "$SHIPWISE_HOME" ]; then exec node "$SHIPWISE_HOME/bin/shipwise.js" "$@"; fi',
-    run,
-    '',
-  ].join('\n');
-}
-
-/**
- * The command that opens a file in its default app, per platform.
- *
- * @type {Record<string, string>}
- */
-const OPENERS = { darwin: 'open', win32: 'explorer' };
-
-/**
- * Opens a file in its default app, without waiting for it or failing when it can't.
- *
- * @param {string} file - The file to open.
- */
-function openFile(file) {
-  const cmd = OPENERS[process.platform] ?? 'xdg-open';
-  try {
-    spawn(cmd, [file], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
-  } catch {
-    // printing the path is enough
-  }
-}
-
 // ---------------------------------------------------------------------------------------------
-// Commands: tasks, runs and the report
+// init, list and check
 
 /**
- * A score for display: one decimal place, or "-" when there's none.
+ * `shipwise init`: adds shipwise's commands, the starter skills and the default workflows,
+ * and gitignores run records. Updates shipwise's own commands; keeps everything else the repo
+ * already has.
  *
- * @param {number | null} value - The score.
- * @returns {string} The formatted score.
+ * @param {boolean} [next] - Print what to do next.
  */
-function formatNumber(value) {
-  return value === null ? '-' : String(Math.round(value * 10) / 10);
-}
-
-/**
- * A ratio for display as a whole percentage, or "-" when there's none.
- *
- * @param {number | null} value - The ratio, 0 to 1.
- * @returns {string} The formatted percentage.
- */
-function formatPercent(value) {
-  return value === null ? '-' : `${Math.round(value * 100)}%`;
-}
-
-/**
- * How `shipwise status` describes each run status.
- *
- * @type {Record<string, string>}
- */
-const STATUS_LABELS = {
-  running: 'running',
-  waiting: 'NEEDS YOUR ANSWER',
-  review: 'READY FOR YOU TO TEST',
-};
-
-/**
- * `shipwise status`: runs in progress, then accuracy and the most recent retros.
- */
-function cmdStatus() {
+function cmdInit(next = true) {
   const root = findRepoRoot();
 
-  const runs = listRuns(root);
-  if (!runs.length) console.log('No runs in progress.');
-  for (const run of runs) {
-    const what = STATUS_LABELS[run.status ?? ''] ?? run.status;
-    const title = run.title ? ` · ${run.title}` : '';
-    const note = run.note ? `\n    ${run.note}` : '';
-    const stage = run.stage ?? '?';
-    console.log(`Task ${run.task} (${run.user}): ${what}, stage ${stage}${title}${note}`);
+  for (const [from, to] of Object.entries(COMMAND_FILES)) {
+    const dest = path.join(root, to);
+    const text = fs.readFileSync(path.join(TEMPLATES, from), 'utf8');
+    const old = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : null;
+    if (old === text) continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, text);
+    console.log(`${old === null ? '+' : '~'} ${to}`);
   }
 
-  const scores = readScores(root);
-  if (!scores.length) return;
-
-  const stats = accuracy(scores);
-  const summary = [
-    `first-pass yield ${formatPercent(stats.yield)}`,
-    `escapes per task ${formatNumber(stats.escapes)}`,
-    `self-score gap ${formatNumber(stats.gap)} pts`,
-    `review precision ${formatPercent(stats.precision)}`,
-    `review recall ${formatPercent(stats.recall)}`,
-  ].join(' · ');
-  console.log(`\nLast ${stats.retros} retros: ${summary}`);
-
-  console.log('Recent retros (you / self-score):');
-  for (const score of scores.slice(-5).reverse()) {
-    const user = formatNumber(overall(score, 'user'));
-    const ai = formatNumber(overall(score, 'ai'));
-    const note = score.note ? `  ${score.note}` : '';
-    console.log(`  ${score.date}  Task ${score.task ?? '?'}  ${user} / ${ai}${note}`);
+  const skills = path.join(TEMPLATES, 'skills');
+  for (const name of fs.readdirSync(skills).sort()) {
+    const dest = path.join(root, SKILLS_DIR, name);
+    if (fs.existsSync(dest)) continue;
+    fs.cpSync(path.join(skills, name), dest, { recursive: true });
+    console.log(`+ ${SKILLS_DIR}/${name}/`);
   }
+
+  const flows = path.join(TEMPLATES, 'flows');
+  for (const file of fs.readdirSync(flows).filter((each) => each.endsWith('.json')).sort()) {
+    const dest = path.join(root, FLOWS_DIR, file);
+    if (fs.existsSync(dest)) continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(flows, file), dest);
+    console.log(`+ ${FLOWS_DIR}/${file}`);
+  }
+
+  const cliFile = path.join(root, CLI_FILE);
+  if (IN_DOCKER && !fs.existsSync(cliFile)) {
+    fs.mkdirSync(path.dirname(cliFile), { recursive: true });
+    fs.writeFileSync(cliFile, `${DOCKER_CLI}${IMAGE}\n`);
+    console.log(`+ ${CLI_FILE}`);
+  }
+
+  const gitignore = path.join(root, '.gitignore');
+  const ignored = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, 'utf8') : '';
+  const missing = IGNORED.filter((line) => !ignored.split('\n').includes(line));
+  if (missing.length) {
+    const lead = ignored && !ignored.endsWith('\n') ? '\n' : '';
+    fs.appendFileSync(gitignore, `${lead}# shipwise run records\n${missing.join('\n')}\n`);
+    console.log('~ .gitignore');
+  }
+
+  if (!next) return;
+  const ui = IN_DOCKER
+    ? `docker run --rm -it -p 127.0.0.1:${DEFAULT_PORT}:${DEFAULT_PORT} -v "$PWD:$PWD" -w "$PWD" ${IMAGE}`
+    : NPX.replace(' -y', '');
+  console.log(`
+Next:
+${NEXT_STEPS}
+  3. Draw your own: ${ui}
+  4. Commit .claude/ (runs stay out of git).`);
 }
 
+/** The first steps after setting a repo up. */
+const NEXT_STEPS = `  1. In Claude Code, run /shipwise-setup to fill in the starter skills for this repo.
+  2. Run a workflow on a task: /shipwise build <task>. /shipwise alone lists them.`;
+
 /**
- * `shipwise report`: writes shipwise/local/report.html and opens it.
- *
- * @param {object} opts - Parsed flags.
- * @param {boolean} opts.open - Open the report; false (--no-open) only writes it.
+ * `shipwise` alone: sets the repo up the first time, keeps shipwise's own commands current,
+ * and opens the page.
  */
-function cmdReport(opts) {
+async function cmdDefault() {
   const root = findRepoRoot();
+  const first = !fs.existsSync(path.join(root, COMMAND_FILES['SKILL.md']));
+  if (first) console.log(`Setting up ${path.basename(root)} for shipwise:`);
+  cmdInit(false);
+  if (first) console.log(`\nNext:\n${NEXT_STEPS}\n  3. Commit .claude/ (runs stay out of git).\n`);
 
-  const scores = readScores(root);
-  const html = renderReport({
-    repo: path.basename(root),
-    runs: listRuns(root),
-    scores,
-    rubric: readRubric(root, scores),
-    skills: resolveSkills(root, { fetch: false }).skills,
-    generated: new Date(),
-  });
-
-  const out = path.join(root, DIR, 'local', 'report.html');
-  fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, html);
-  console.log(path.relative(process.cwd(), out) || out);
-
-  if (opts.open) openFile(out);
+  await cmdUi({ port: values.port, host: values.host, open: !values['no-open'], docker: values.docker });
 }
 
 /**
- * Task numbers for display, as "Task 1, Task 2".
- *
- * @param {number[]} numbers - The task numbers.
- * @returns {string} The list.
+ * `shipwise list`: the workflows, and any plain workflow scripts.
  */
-function taskNames(numbers) {
-  return numbers.map((n) => `Task ${n}`).join(', ');
-}
-
-/**
- * `shipwise tasks`: lists your tasks, or with --tidy numbers new ones and archives finished
- * ones. Either way it warns about task numbers used twice.
- *
- * @param {object} opts - Parsed flags.
- * @param {boolean} [opts.tidy] - Tidy the task list instead of listing it.
- */
-function cmdTasks(opts) {
+function cmdList() {
   const root = findRepoRoot();
-  const user = userSlug(root);
+  const flows = listFlows(root);
+  const scripts = listWorkflows(root);
+  if (!flows.length && !scripts.length) console.log('No workflows yet: shipwise init adds some.');
 
-  if (opts.tidy) {
-    const { numbered, archived } = tidyTasks(root, user);
-    if (numbered.length) console.log(`Numbered: ${taskNames(numbered)}`);
-    if (archived.length) {
-      console.log(`Archived: ${taskNames(archived)} (${DIR}/tasks/${user}/archive/)`);
-    }
-    if (!numbered.length && !archived.length) console.log('Nothing to tidy.');
+  for (const flow of flows) {
+    console.log(`${flow.name}${flow.errors ? '  (has errors)' : ''}`);
+    if (flow.description) console.log(`    ${flow.description}`);
   }
-
-  for (const dup of duplicateTasks(root, user)) {
-    const files = dup.files.join(', ');
-    console.error(`! Task ${dup.number} is used more than once (${files}). Renumber one.`);
-  }
-  if (opts.tidy) return;
-
-  const tasks = listTasks(root, user);
-  if (!tasks.length) console.log(`No tasks in ${DIR}/tasks/${user}/tasks.md`);
-  for (const task of tasks) {
-    const mark = task.result ? '✓' : '·';
-    const title = task.title ? `: ${task.title}` : '';
-    console.log(`${mark} Task ${task.number ?? '?'}${title}`);
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Commands: skills and packs
-
-/**
- * Pack sources `shipwise skills --update` can refetch: GitHub, https and file sources.
- * Installed packs and plugins are updated by whatever installed them.
- */
-const FETCHABLE = /^(github:|https:|file:)|^[\w.-]+\/[\w.-]+$/;
-
-/**
- * A skill folder as /shipwise should read it: relative to the repo when it's inside it, else
- * absolute.
- *
- * @param {string} root - The repo root.
- * @param {string} dir - The skill's folder.
- * @returns {string} The path to show.
- */
-function displayPath(root, dir) {
-  const rel = path.relative(root, dir);
-
-  return rel.startsWith('..') ? dir : rel;
+  if (scripts.length) console.log(`\nWorkflow scripts in ${WORKFLOWS_DIR}/:`);
+  for (const script of scripts) console.log(`  ${script.file}${script.errors ? '  (has errors)' : ''}`);
 }
 
 /**
- * `shipwise skills`: the skills /shipwise can use and where each comes from.
+ * `shipwise check`: checks every workflow and script, or one, and exits 1 when any has errors.
  *
- * @param {object} opts - Parsed flags.
- * @param {boolean} [opts.installed] - List every skill on this machine by pack instead.
- * @param {boolean} [opts.resolve] - Print the machine-readable list /shipwise reads.
- * @param {boolean} [opts.update] - Refetch declared packs from their sources first.
+ * @param {string | undefined} only - A workflow name or script file to check alone.
  */
-function cmdSkills(opts) {
-  if (opts.installed) {
-    printInstalledSkills();
-    return;
-  }
-
+function cmdCheck(only) {
   const root = findRepoRoot();
-  if (opts.update) updatePacks(root);
+  const flows = listFlows(root).map((flow) => flow.name).filter((name) => !only || name === only);
+  const scripts = listWorkflows(root).map((each) => each.file).filter((file) => !only || file === only);
+  if (only && !flows.length && !scripts.length) die(`no workflow named ${only}`);
 
-  const { skills, missing } = resolveSkills(root, { fetch: !!opts.resolve });
-  if (opts.resolve) {
-    printResolvedSkills(root, skills, missing);
-    return;
-  }
+  let failed = false;
+  /**
+   * Prints one result.
+   *
+   * @param {string} name - What was checked.
+   * @param {string[]} errors - Its errors.
+   * @param {string[]} warnings - Its warnings.
+   */
+  const report = (name, errors, warnings) => {
+    console.log(`${errors.length ? '✗' : '✓'} ${name}`);
+    for (const error of errors) console.log(`    error: ${error}`);
+    for (const warning of warnings) console.log(`    warning: ${warning}`);
+    failed ||= errors.length > 0;
+  };
 
-  printSkillSummary(skills, missing);
-}
-
-/**
- * Prints every skill on this machine outside the repo, grouped by pack.
- */
-function printInstalledSkills() {
-  const all = installedSkills({ catalog: true });
-  if (!all.length) console.log('No skills on this machine outside the repo.');
-
-  let pack = '';
-  for (const skill of all) {
-    if (skill.pack !== pack) {
-      const gap = pack ? '\n' : '';
-      pack = skill.pack;
-      const inPack = all.filter((other) => other.pack === pack);
-      const catalog = inPack.every((other) => other.where === 'catalog');
-      const note = catalog ? '  (in a marketplace, not installed)' : '';
-      console.log(`${gap}${pack}${note}`);
-    }
-    console.log(`  ${skill.name}`);
-  }
-}
-
-/**
- * Refetches each declared pack that comes from a fetchable source. A pack that fails is
- * reported and the rest carry on.
- *
- * @param {string} root - The repo root.
- */
-function updatePacks(root) {
-  for (const [pack, entry] of Object.entries(readPacks(root))) {
-    if (!FETCHABLE.test(entry.source)) continue;
-
+  for (const name of flows) {
     try {
-      const fetched = fetchPack(root, pack, entry.source);
-      console.log(`${pack}: fetched ${fetched.length} skills from ${entry.source}`);
+      const { errors, warnings } = checkFlow(readFlow(root, name));
+      report(name, errors, warnings);
     } catch (err) {
-      console.error(`${pack}: ${errorMessage(err)}`);
+      report(name, [errorMessage(err)], []);
     }
   }
+  for (const file of scripts) {
+    const { check } = readWorkflow(root, file);
+    report(file, check.errors, check.warnings);
+  }
+  if (!flows.length && !scripts.length) console.log('No workflows yet.');
+  if (failed) process.exit(1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Runs, for the /shipwise conductor
+
+/**
+ * Prints an action for the conductor, as JSON.
+ *
+ * @param {{ run: import('../lib/engine.js').Run, action: import('../lib/engine.js').Action }} state -
+ *   The run and its action.
+ */
+function printAction(state) {
+  const { run, action } = state;
+  console.log(JSON.stringify({ run: run.id, status: run.status, action }, null, 2));
 }
 
 /**
- * Prints the list /shipwise reads: one tab-separated line per usable skill, with missing ones
- * on stderr.
+ * Standard input, when something was piped in.
  *
- * @param {string} root - The repo root.
- * @param {import('../lib/skills.js').Skill[]} skills - The resolved skills.
- * @param {string[]} missing - Skills the repo names that weren't found.
+ * @returns {string} The text, or '' at a terminal.
  */
-function printResolvedSkills(root, skills, missing) {
-  for (const skill of skills) {
-    const file = `${displayPath(root, skill.dir)}/SKILL.md`;
-    const kind = skill.pack ? `${skill.kind}:${skill.pack}` : skill.kind;
-    console.log(`${skill.id}\t${file}\t${kind}\t${skill.description}`);
+function readStdin() {
+  if (process.stdin.isTTY) return '';
+  try {
+    return fs.readFileSync(0, 'utf8');
+  } catch {
+    return '';
   }
-  for (const name of missing) console.error(`missing: ${name}`);
 }
 
 /**
- * How `shipwise skills` describes an override's original.
+ * `shipwise start`: starts a run and prints its first action.
  *
- * @type {Record<string, string>}
+ * @param {string | undefined} name - The workflow.
+ * @param {{ task?: string, 'task-file'?: string, arg?: string[] }} opts - Parsed flags. Without
+ *   --task or --task-file, the task comes from standard input.
  */
-const UPSTREAM_LABELS = {
-  same: 'original unchanged',
-  changed: 'ORIGINAL HAS CHANGED since the copy',
-  gone: 'original not found here',
-};
+function cmdStart(name, opts) {
+  if (!name) die('start takes a workflow name: shipwise start build --task "…"');
+  const root = findRepoRoot();
+  let task = opts.task ?? '';
+  if (opts['task-file']) task = attempt(() => fs.readFileSync(String(opts['task-file']), 'utf8'));
+  if (!task) task = readStdin();
 
-/**
- * Prints the repo's skills, its overrides and the originals it uses as they are.
- *
- * @param {import('../lib/skills.js').Skill[]} skills - The resolved skills.
- * @param {string[]} missing - Skills the repo names that weren't found.
- */
-function printSkillSummary(skills, missing) {
-  const own = skills.filter((skill) => skill.kind === 'repo');
-  const overrides = skills.filter((skill) => skill.kind === 'override');
-  const originals = skills.filter((skill) => skill.kind === 'original');
-
-  const ownIds = own.map((skill) => skill.id).join(', ') || 'none';
-  console.log(`The repo's own (${DIR}/skills/):\n  ${ownIds}`);
-
-  const noOverrides = overrides.length ? '' : ' none';
-  console.log(`\nOverrides (${DIR}/skills/, used instead of the original):${noOverrides}`);
-  for (const skill of overrides) {
-    const upstream = UPSTREAM_LABELS[skill.upstream ?? 'gone'];
-    const edited = skill.edited ? 'edited here' : 'not edited yet';
-    console.log(`  ${skill.id.padEnd(24)} ${skill.pack} · ${edited} · ${upstream}`);
+  /** @type {Record<string, string>} */
+  const args = {};
+  for (const pair of opts.arg ?? []) {
+    const at = pair.indexOf('=');
+    if (at < 1) die(`--arg takes key=value, not "${pair}"`);
+    args[pair.slice(0, at)] = pair.slice(at + 1);
   }
 
-  const noOriginals = originals.length ? '' : ' none';
-  console.log(`\nUsed as they are, from outside ${DIR}/skills/:${noOriginals}`);
-  /** @type {Map<string, string[]>} */
-  const byPack = new Map();
-  for (const skill of originals) {
-    const key = `${skill.pack} (${skill.where})`;
-    byPack.set(key, [...(byPack.get(key) ?? []), skill.id]);
-  }
-  for (const [key, ids] of byPack) console.log(`  ${key}: ${ids.join(', ')}`);
-
-  for (const name of missing) console.log(`\n! missing: ${name}`);
+  printAction(attempt(() => startRun(root, name, {
+    task,
+    args,
+    session: process.env.CLAUDE_CODE_SESSION_ID ?? '',
+  })));
 }
 
 /**
- * `shipwise import`: records a pack in shipwise/packs.json so every teammate's /shipwise can
- * use it.
+ * `shipwise next`: records the current node's result and prints the next action.
  *
- * @param {string | undefined} ref - The pack: installed name, pack:skill, owner/repo, URL or path.
+ * @param {string | undefined} runId - The run.
+ * @param {Record<string, any>} opts - Parsed flags.
+ */
+function cmdNext(runId, opts) {
+  if (!runId || !opts.node) die('next takes a run and --node: shipwise next <run> --node <id>');
+  const root = findRepoRoot();
+  const exitCode = opts['exit-code'] === undefined ? undefined : Number(opts['exit-code']);
+
+  printAction(attempt(() => record(root, runId, {
+    node: opts.node,
+    reply: readStdin(),
+    agentId: opts['agent-id'],
+    exitCode,
+    outcome: opts.outcome,
+    feedback: opts.feedback,
+  })));
+}
+
+/**
+ * `shipwise status`: a run's current action, or the recent runs.
+ *
+ * @param {string | undefined} runId - The run.
+ */
+function cmdStatus(runId) {
+  const root = findRepoRoot();
+  if (runId) {
+    printAction(attempt(() => currentAction(root, runId)));
+    return;
+  }
+
+  const runs = listShipwiseRuns(root).slice(0, 10);
+  if (!runs.length) console.log('No runs yet.');
+  for (const run of runs) {
+    console.log(`${run.id}  ${run.status.padEnd(8)} at ${run.current ?? '-'}  ${run.task.split('\n')[0].slice(0, 60)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Skills
+
+/**
+ * `shipwise import`: copies skills into the repo's .claude/skills/.
+ *
+ * @param {string | undefined} ref - What to import.
  * @param {object} opts - Parsed flags.
- * @param {string} [opts.as] - The name to record the pack under.
- * @param {string} [opts.only] - Comma-separated skills to use from the pack.
+ * @param {string} [opts.only] - Comma-separated skill names to take from the pack.
+ * @param {boolean} [opts.force] - Replace skills the repo already has.
  */
 function cmdImport(ref, opts) {
-  if (!ref) {
-    die('say which pack: an installed pack (gstack), pack:skill, owner/repo, a URL or a path');
-  }
+  if (!ref) die('import takes a pack (gstack), pack:skill, owner/repo or a folder');
   const root = findRepoRoot();
-  if (opts.as && !/^[a-z0-9][a-z0-9._-]*$/.test(opts.as)) {
-    die('--as takes lowercase letters, digits, ".", "_" and "-"');
-  }
+  const only = opts.only?.split(',').map((name) => name.trim()).filter(Boolean);
+  const result = attempt(() => importSkills(root, ref, { only, force: opts.force }));
 
-  const only = opts.only
-    ? opts.only.split(',').map((name) => name.trim()).filter(Boolean)
-    : undefined;
-  const res = orDie(() => declarePack(root, ref, { as: opts.as, only }));
-
-  let which = res.skills.join(', ');
-  if (res.all) {
-    const count = res.skills.length ? ` (${res.skills.length})` : '';
-    which = `all of its skills${count}`;
+  for (const name of result.imported) console.log(`+ ${SKILLS_DIR}/${name}/`);
+  if (result.kept.length) {
+    console.log(`Kept the repo's own ${result.kept.join(', ')} (--force replaces them).`);
   }
-  console.log(`${res.pack}: ${which}, from ${res.source}. Recorded in ${DIR}/packs.json.`);
-
-  if (res.installed) {
-    console.log(
-      `It's installed here, so /shipwise already used it. Recording it means teammates get it too.`,
-    );
+  if (result.skipped.length) console.log(`Left out:\n  ${result.skipped.join('\n  ')}`);
+  if (result.imported.length) {
+    console.log('\nWorkflow agents can now follow them: pick one on a node in the canvas.'
+      + '\nCommit them so teammates get them, and tailor them to this repo in place.');
   }
-  if (res.source.startsWith('plugin:')) {
-    console.log(
-      `Teammates need the ${res.pack} plugin installed; ./shipwise/cli doctor tells them.`,
-    );
-  } else if (!res.installed) {
-    console.log(
-      `Teammates without it installed get it fetched into ${DIR}/local/packs/ `
-        + '(instruction files only).',
-    );
-  }
-  console.log(
-    'Nothing was copied into the repo. '
-      + 'To change one of its skills for this repo: ./shipwise/cli override <name>',
-  );
 }
 
 /**
- * `shipwise override`: copies a skill from outside the repo into shipwise/skills/ so it can be
- * changed for this repo.
- *
- * @param {string | undefined} ref - The skill: a name, or pack:name.
- * @param {object} opts - Parsed flags.
- * @param {boolean} [opts.force] - Recopy the original over an existing override.
+ * `shipwise skills`: the repo's skills, then the packs installed on this machine.
  */
-function cmdOverride(ref, opts) {
-  if (!ref) die('say which skill: a name, or pack:name');
+function cmdSkills() {
   const root = findRepoRoot();
+  const own = repoSkills(root);
+  console.log(`In this repo (${SKILLS_DIR}/), for workflows to use:`);
+  for (const skill of own) console.log(`  ${skill.name}`);
+  if (!own.length) console.log('  none yet: shipwise init adds starters');
 
-  const res = orDie(() => overrideSkill(root, ref, { force: opts.force }));
-  const rel = path.relative(root, res.dir);
-  if (res.kept) {
-    console.log(
-      `${rel}/ already overrides ${res.pack}'s ${res.name}; kept it. `
-        + '--force recopies the original, replacing the repo\'s edits.',
-    );
+  /** @type {Map<string, string[]>} */
+  const packs = new Map();
+  for (const skill of installedSkills()) {
+    packs.set(skill.pack, [...(packs.get(skill.pack) ?? []), skill.name]);
+  }
+  console.log('\nInstalled on this machine (shipwise import <pack> copies them in):');
+  for (const [pack, names] of packs) console.log(`  ${pack}: ${names.join(', ')}`);
+  if (!packs.size) console.log('  none');
+}
+
+// ---------------------------------------------------------------------------------------------
+// ui
+
+/**
+ * `shipwise ui`: serves the workflow canvas, runs and sessions until stopped.
+ *
+ * @param {object} opts - Parsed flags.
+ * @param {string} [opts.port] - The port to use.
+ * @param {string} [opts.host] - The address to listen on (set inside the Docker image).
+ * @param {boolean} opts.open - Open the page in a browser.
+ * @param {boolean} [opts.docker] - Run it in a container.
+ */
+async function cmdUi(opts) {
+  const root = findRepoRoot();
+  const port = opts.port ? Number(opts.port) : DEFAULT_PORT;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) die('--port takes a port number (0 for any free one)');
+
+  if (opts.docker && !IN_DOCKER) {
+    if (!dockerRunning()) die('--docker needs Docker running; without it, the page runs on Node');
+    if (port === 0) die('--docker needs a fixed --port');
+    await uiInDocker(root, port, opts.open);
     return;
   }
 
-  console.log(
-    `${rel}/ now overrides ${res.pack}'s ${res.name} in shipwise runs. The original is unchanged.`,
-  );
-  if (res.skipped.length) {
-    const shown = res.skipped.slice(0, 5).join(', ');
-    const more = res.skipped.length > 5 ? ` and ${res.skipped.length - 5} more` : '';
-    console.log(`Not copied (only instruction files are): ${shown}${more}`);
+  const projectDir = process.env.SHIPWISE_PROJECT_DIR
+    ?? path.join(claudeConfigDir(), 'projects', projectSlug(root));
+  const ui = await startUi({
+    root,
+    projectDir,
+    port,
+    // in the image, the port is published by Docker (on 127.0.0.1, as the docs show)
+    host: opts.host ?? (IN_DOCKER ? '0.0.0.0' : undefined),
+    token: process.env.SHIPWISE_UI_TOKEN,
+    version: VERSION,
+  }).catch((err) => die(`couldn't start on port ${port}: ${errorMessage(err)} (try --port)`));
+
+  console.log(`shipwise ui: ${ui.url}\nCtrl+C stops it.`);
+  if (IN_DOCKER && !fs.existsSync(projectDir)) {
+    console.log(`Sessions and Claude Code's runs aren't visible: mount your Claude folder's projects/ at ${path.dirname(projectDir)}.`);
   }
+  if (opts.open && !IN_DOCKER) openInBrowser(ui.url);
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => ui.close().then(() => process.exit(0)));
+  }
+}
+
+/**
+ * Whether Docker is installed and its daemon answers.
+ *
+ * @returns {boolean} True when `docker version` works.
+ */
+function dockerRunning() {
+  return spawnSync('docker', ['version'], { stdio: 'ignore' }).status === 0;
+}
+
+/**
+ * The Docker options that let the container list the skills installed on this machine: your
+ * personal skills folder and installed plugins, read only, and nothing else of Claude Code's
+ * folder (not its login, settings or history). They're mounted at the paths they have here, so
+ * links between them (gstack links its skills into the skills folder) still resolve; so does a
+ * skill linked in from elsewhere, whose folder is mounted too. Windows paths can't be used in
+ * the container, so there they go under /claude-config, and only links inside it work.
+ *
+ * @param {string} config - Claude Code's folder on this machine.
+ * @returns {string[]} The `-v` and `-e` options.
+ */
+function skillMounts(config) {
+  const inContainer = process.platform === 'win32' ? '/claude-config' : config;
+  /** @type {string[]} */
+  const options = ['-e', `CLAUDE_CONFIG_DIR=${inContainer}`];
+
+  const personal = path.join(config, 'skills');
+  for (const [from, to] of [
+    [personal, path.posix.join(inContainer, 'skills')],
+    [path.join(config, 'plugins', 'cache'), path.posix.join(inContainer, 'plugins', 'cache')],
+  ]) {
+    if (fs.existsSync(from)) options.push('-v', `${from}:${to}:ro`);
+  }
+
+  if (process.platform !== 'win32') {
+    const outside = new Set();
+    for (const name of safeReaddir(personal)) {
+      let real;
+      try {
+        real = fs.realpathSync(path.join(personal, name));
+      } catch {
+        continue;
+      }
+      if (!real.startsWith(`${personal}${path.sep}`) && fs.statSync(real).isDirectory()) outside.add(real);
+    }
+    for (const dir of outside) options.push('-v', `${dir}:${dir}:ro`);
+  }
+
+  return options;
+}
+
+/**
+ * A folder's entries, or none when it can't be read.
+ *
+ * @param {string} dir - The folder.
+ * @returns {string[]} The entry names.
+ */
+function safeReaddir(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Runs the page in a container built from this package. The repo is mounted read only except
+ * the two workflow folders (.claude/shipwise/workflows/ and .claude/workflows/), and the repo's Claude Code project folder (where its runs are) and the
+ * installed skills (see skillMounts) read only. The port is published on 127.0.0.1 only, and
+ * the container runs as you, with no capabilities
+ * and a read-only file system.
+ *
+ * @param {string} root - The repo root.
+ * @param {number} port - The port to publish.
+ * @param {boolean} open - Open the page once it's up.
+ */
+async function uiInDocker(root, port, open) {
+  // a local checkout is rebuilt every time (Docker's cache makes that quick); a release once
+  const image = `shipwise-ui:${VERSION}`;
+  const missing = spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore' }).status !== 0;
+  if (missing || fs.existsSync(path.join(PKG, '.git'))) {
+    console.log(`Building the ${image} image…`);
+    const built = spawnSync('docker', ['build', '-q', '-t', image, PKG], { stdio: ['ignore', 'ignore', 'inherit'] });
+    if (built.status !== 0) die('the image didn\'t build');
+  }
+
+  const scripts = path.join(root, WORKFLOWS_DIR);
+  const flows = path.join(root, FLOWS_DIR);
+  fs.mkdirSync(scripts, { recursive: true });
+  fs.mkdirSync(flows, { recursive: true });
+  const projectDir = path.join(claudeConfigDir(), 'projects', projectSlug(root));
+  const runs = fs.existsSync(projectDir)
+    ? ['-v', `${projectDir}:/claude-project:ro`, '-e', 'SHIPWISE_PROJECT_DIR=/claude-project']
+    : [];
+  const skills = skillMounts(claudeConfigDir());
+
+  // as you, so the workflow files it saves are yours; Windows has no uid, and Docker Desktop
+  // maps file ownership itself
+  const user = process.getuid && process.getgid
+    ? ['--user', `${process.getuid()}:${process.getgid()}`]
+    : [];
+  const token = crypto.randomBytes(24).toString('base64url');
+  const args = [
+    'run', '--rm', '--init',
+    '-p', `127.0.0.1:${port}:${port}`,
+    ...user,
+    '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges',
+    // at their own paths, so paths and resume commands match this machine's
+    '-v', `${root}:${root}:ro`,
+    '-v', `${scripts}:${scripts}`,
+    '-v', `${flows}:${flows}`,
+    '-w', root,
+    ...runs,
+    ...skills,
+    '-e', `SHIPWISE_ROOT=${root}`,
+    '-e', `SHIPWISE_UI_TOKEN=${token}`,
+    image,
+    'ui', '--port', String(port),
+  ];
+
+  const container = spawn('docker', args, { stdio: ['ignore', 'inherit', 'inherit'] });
+  container.on('exit', (code) => process.exit(code ?? 0));
+  // Ctrl+C reaches docker as well, which stops the container and so this process
+  process.on('SIGINT', () => {});
+
+  // the container prints the link; this only opens it
+  if (!(await waitForPort(port))) die(`the container didn't answer on port ${port}`);
+  if (open) openInBrowser(`http://127.0.0.1:${port}/?token=${token}`);
+}
+
+/**
+ * Waits for something to answer HTTP on a local port.
+ *
+ * @param {number} port - The port.
+ * @returns {Promise<boolean>} True once it answers; false after about 20 seconds.
+ */
+async function waitForPort(port) {
+  for (let tries = 0; tries < 80; tries += 1) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/`);
+      return true;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
+  return false;
 }
 
 // ---------------------------------------------------------------------------------------------
-// Install and upgrade
-
-/**
- * `shipwise init`: adds shipwise to the repo. Nothing is committed.
- *
- * @param {object} opts - Parsed flags.
- * @param {boolean} [opts.force] - Install even with uncommitted changes.
- */
-function cmdInit(opts) {
-  const root = findRepoRoot();
-  if (git(['status', '--porcelain'], root) && !opts.force) {
-    die(
-      'the working tree has uncommitted changes. Commit or stash them first so the install '
-        + 'diff is easy to review (or pass --force).',
-    );
-  }
-
-  const user = userSlug(root);
-  const changed = orDie(() => install(root, {
-    user,
-    wrapper: wrapperScript(),
-    version: VERSION,
-    source: SOURCE,
-  }));
-
-  const result = changed.length ? 'installed' : 'already installed, nothing to add';
-  console.log(`shipwise ${VERSION}: ${result}`);
-  for (const file of changed) console.log(`  + ${file}`);
-  console.log(`
-Your task list: ${DIR}/tasks/${user}/tasks.md
-
-Next:
-  1. In Claude Code, run /shipwise-setup to tailor the skills and CLAUDE.md to this repo.
-  2. Review the diff and commit it.
-  3. Try a small task: /shipwise "what to build". Test what it hands you, then tell it how it went.
-  4. ./${DIR}/cli report shows runs in progress and how each skill is scoring.`);
-}
-
-/**
- * `shipwise upgrade`: updates shipwise's own files to the newest (or a given) version.
- *
- * @param {object} opts - Parsed flags.
- * @param {string} [opts.to] - The git tag to upgrade to, instead of the newest.
- * @param {boolean} [opts.force] - Overwrite files edited in the repo.
- * @param {boolean} [opts.here] - This process is already the target version (set internally).
- */
-function cmdUpgrade(opts) {
-  const root = findRepoRoot();
-  if (git(['status', '--porcelain'], root)) {
-    die(
-      'the working tree has uncommitted changes. '
-        + 'Commit or stash them first so the upgrade diff is easy to review.',
-    );
-  }
-
-  // The wrapper is pinned to the installed version, so this process is the old one. Re-run the
-  // command as the target version, whose templates are the ones to install; --here stops it
-  // re-running itself again.
-  if (!opts.here && !SOURCE.startsWith('local:')) {
-    const target = `${MANIFEST.shipwise.source}${opts.to ? `#${opts.to}` : ''}`;
-    const args = ['-y', target, 'upgrade', '--here', ...(opts.force ? ['--force'] : [])];
-    const res = spawnSync('npx', args, { stdio: 'inherit', cwd: root });
-    process.exit(res.status ?? 1);
-  }
-
-  const out = orDie(() => upgrade(root, {
-    wrapper: wrapperScript(),
-    version: VERSION,
-    source: SOURCE,
-    force: opts.force,
-  }));
-
-  console.log(`shipwise ${out.from} → ${out.to}`);
-  for (const file of out.updated) console.log(`  ↑ ${file}`);
-  for (const file of out.added) console.log(`  + ${file}`);
-  for (const file of out.removed) console.log(`  - ${file}`);
-  for (const file of out.edited) {
-    // the CLAUDE.md entry names a section of the file, and its new version is saved on its own
-    const saved = file.startsWith('CLAUDE.md') ? 'CLAUDE.md-section.md' : file;
-    console.log(
-      `  ! ${file}: edited in this repo, kept. New version: ${DIR}/local/upgrade/${saved}\n`
-        + `      Merge it, or ask Claude: "merge the shipwise upgrade into ${file.split(' ')[0]}"`,
-    );
-  }
-  for (const file of out.orphaned) {
-    console.log(`  ? ${file}: no longer part of shipwise, but edited here, so kept`);
-  }
-
-  const changes = [out.updated, out.added, out.removed, out.edited];
-  if (!changes.some((list) => list.length)) {
-    console.log('  shipwise\'s files were already up to date.');
-  }
-  console.log(
-    '  = untouched: the repo\'s skills, rubric, config, tasks, scores, packs, '
-      + 'and everything else in .claude/',
-  );
-  console.log('Review with git diff, then commit.');
-}
-
-/**
- * `shipwise doctor`: checks the install, exiting 1 when any check fails.
- */
-function cmdDoctor() {
-  const root = findRepoRoot();
-  const hasClaude = spawnSync('sh', ['-c', 'command -v claude'], { stdio: 'ignore' }).status === 0;
-
-  const checks = doctor(root, { hasClaude });
-  for (const [ok, what] of checks) console.log(`${ok ? '✓' : '✗'} ${what}`);
-
-  const failed = checks.filter(([ok]) => !ok).length;
-  if (failed) {
-    const plural = failed > 1 ? 's' : '';
-    console.log(`\n${failed} check${plural} failed.`);
-  } else {
-    console.log('\nAll checks passed.');
-  }
-  process.exit(failed ? 1 : 0);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Argument parsing and dispatch
+// Dispatch
 
 /**
  * Prints the usage: the text of this file's opening JSDoc block.
- *
- * Reading it from the block keeps one copy of the usage, documenting the file and the command
- * at once.
  */
 function printUsage() {
   const source = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8');
   const block = source.match(/\/\*\*\n \* shipwise:[\s\S]*?\*\//)?.[0] ?? '';
-  const usage = block
-    .replace(/^\/\*\*\n|\*\/$/g, '')
-    .replace(/^ \* ?/gm, '')
-    .trim();
-  console.log(usage);
+  console.log(block.replace(/^\/\*\*\n|\*\/$/g, '').replace(/^ \* ?/gm, '').trim());
 }
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    force: { type: 'boolean' },
-    'no-open': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
-    as: { type: 'string' },
+    'no-open': { type: 'boolean' },
+    port: { type: 'string' },
+    host: { type: 'string' },
+    docker: { type: 'boolean' },
     only: { type: 'string' },
-    installed: { type: 'boolean' },
-    tidy: { type: 'boolean' },
-    resolve: { type: 'boolean' },
-    update: { type: 'boolean' },
-    to: { type: 'string' },
-    here: { type: 'boolean' },
+    force: { type: 'boolean' },
+    task: { type: 'string' },
+    'task-file': { type: 'string' },
+    arg: { type: 'string', multiple: true },
+    node: { type: 'string' },
+    'agent-id': { type: 'string' },
+    'exit-code': { type: 'string' },
+    outcome: { type: 'string' },
+    feedback: { type: 'string' },
   },
 });
 
@@ -694,23 +680,31 @@ const { values, positionals } = parseArgs({
  * @type {Record<string, () => void>}
  */
 const COMMANDS = {
-  init: () => cmdInit(values),
-  import: () => cmdImport(positionals[1], values),
-  skills: () => cmdSkills(values),
-  override: () => cmdOverride(positionals[1], values),
-  upgrade: () => cmdUpgrade(values),
-  tasks: () => cmdTasks(values),
-  status: () => cmdStatus(),
-  report: () => cmdReport({ open: !values['no-open'] }),
-  doctor: () => cmdDoctor(),
+  init: () => cmdInit(),
+  list: () => cmdList(),
+  check: () => cmdCheck(positionals[1]),
+  import: () => cmdImport(positionals[1], { only: values.only, force: values.force }),
+  skills: () => cmdSkills(),
+  start: () => cmdStart(positionals[1], values),
+  next: () => cmdNext(positionals[1], values),
+  status: () => cmdStatus(positionals[1]),
+  goto: () => printAction(attempt(() => gotoNode(findRepoRoot(), positionals[1] ?? '', positionals[2] ?? ''))),
+  stop: () => {
+    const run = attempt(() => stopRun(findRepoRoot(), positionals[1] ?? ''));
+    console.log(`${run.id} stopped.`);
+  },
+  ui: () => {
+    cmdUi({ port: values.port, host: values.host, open: !values['no-open'], docker: values.docker });
+  },
   version: () => console.log(VERSION),
 };
 
 const command = positionals[0];
 if (command && Object.hasOwn(COMMANDS, command)) {
   COMMANDS[command]();
+} else if (!command && !values.help && inRepo()) {
+  cmdDefault();
 } else {
   printUsage();
-  // --help asks for the usage; an unknown command gets it as an error
   process.exit(command && !values.help ? 1 : 0);
 }

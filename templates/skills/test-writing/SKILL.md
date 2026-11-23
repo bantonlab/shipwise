@@ -1,6 +1,6 @@
 ---
 name: test-writing
-description: Write a few valuable tests from the spec, not from the implementation. Used by the shipwise-tester agent.
+description: Write a few valuable tests from the spec, not from the implementation. Used by shipwise workflows (the test step) and by hand.
 ---
 
 Starting point from shipwise. Fill in "This repo" for this codebase, then delete this line.

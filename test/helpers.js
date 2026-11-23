@@ -1,10 +1,10 @@
 /**
- * Shared test helpers: throwaway git repos, running the shipwise CLI the way a user would, and
- * writing JSON fixtures.
+ * Test helpers: temporary repos, and running a workflow script with stand-in hooks.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -12,64 +12,112 @@ export const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 export const CLI = path.join(PKG, 'bin', 'shipwise.js');
 
 /**
- * A fresh git repo in a temp folder, with one commit, as user "Test User".
+ * A new temporary folder, removed when the process exits.
  *
- * @returns {string} The repo's folder.
+ * @param {string} [prefix] - The folder name's start.
+ * @returns {string} Its path.
  */
-export function tempRepo() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shipwise-test-'));
-
-  /**
-   * Runs git in the new repo.
-   *
-   * @param {...string} args - The git arguments.
-   */
-  function git(...args) {
-    spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
-  }
-
-  git('init', '-q', '-b', 'main');
-  git('config', 'user.name', 'Test User');
-  git('config', 'user.email', 'test@example.com');
-  fs.writeFileSync(path.join(dir, 'README.md'), '# test\n');
-  git('add', '-A');
-  git('commit', '-q', '-m', 'init');
-
+export function tempDir(prefix = 'shipwise-test-') {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
 /**
- * Runs the shipwise CLI in a folder, isolated from this machine's own setup.
+ * A new temporary git repo.
  *
- * @param {string} dir - The folder to run it in.
- * @param {string[]} args - The CLI arguments.
- * @param {NodeJS.ProcessEnv} [extra] - Environment to add, such as a fake HOME.
- * @returns {import('node:child_process').SpawnSyncReturns<string>} The finished process.
+ * @returns {string} Its root.
  */
-export function shipwise(dir, args, extra = {}) {
-  /** @type {NodeJS.ProcessEnv} */
-  const env = { ...process.env, SHIPWISE_SOURCE: 'github:example/shipwise#v0.0.0', ...extra };
-  // so the task folder comes from the repo's git user, as in tempRepo
-  delete env.SHIPWISE_USER;
-
-  // Never see this machine's own skills. A test that brings its own HOME gets that home's
-  // ~/.claude; any other test gets an empty Claude config folder.
-  if (extra.HOME && !extra.CLAUDE_CONFIG_DIR) {
-    delete env.CLAUDE_CONFIG_DIR;
-  } else if (!extra.CLAUDE_CONFIG_DIR) {
-    env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'shipwise-claude-'));
-  }
-
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: 'utf8', env });
+export function tempRepo() {
+  const root = tempDir('shipwise-repo-');
+  spawnSync('git', ['init', '--quiet'], { cwd: root });
+  return root;
 }
 
 /**
- * Writes a value as JSON, creating the file's folder first.
+ * Runs the CLI in a folder.
  *
- * @param {string} file - The file to write.
- * @param {unknown} value - The value to store.
+ * @param {string} cwd - Where to run it.
+ * @param {string[]} args - Its arguments.
+ * @param {Record<string, string>} [env] - Extra environment.
+ * @param {string} [input] - What to send on standard input.
+ * @returns {{ status: number | null, out: string }} Its exit status, and stdout and stderr together.
  */
-export function writeJson(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value));
+export function cli(cwd, args, env = {}, input = '') {
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    cwd,
+    input,
+    encoding: 'utf8',
+    env: { ...process.env, SHIPWISE_ROOT: '', ...env },
+  });
+  return { status: result.status, out: `${result.stdout}${result.stderr}` };
+}
+
+/**
+ * An agent call a script made.
+ *
+ * @typedef {object} AgentCall
+ * @property {string} prompt - Its prompt.
+ * @property {any} opts - Its options.
+ */
+
+/**
+ * Runs a workflow script the way the Workflow tool does, with stand-in hooks.
+ *
+ * @param {string} code - The script.
+ * @param {unknown} args - Its args.
+ * @param {(prompt: string, opts: any) => unknown} answer - What each agent returns.
+ * @returns {Promise<{ result: any, calls: AgentCall[], phases: string[], logs: string[] }>}
+ *   What it returned (as plain JSON), and the calls it made.
+ */
+export async function runScript(code, args, answer) {
+  /** @type {AgentCall[]} */
+  const calls = [];
+  /** @type {string[]} */
+  const phases = [];
+  /** @type {string[]} */
+  const logs = [];
+  const body = code.replace('export const meta =', 'const meta =');
+  const source = '(async function (agent, parallel, pipeline, phase, log, workflow, args, budget) {\n'
+    + `${body}\n})`;
+  const fn = new vm.Script(source).runInNewContext({});
+
+  /**
+   * The agent hook.
+   *
+   * @param {string} prompt - The prompt.
+   * @param {any} opts - The options.
+   * @returns {Promise<unknown>} The answer.
+   */
+  const agent = async (prompt, opts) => {
+    calls.push({ prompt, opts: JSON.parse(JSON.stringify(opts ?? {})) });
+    return answer(prompt, opts);
+  };
+
+  /**
+   * The parallel hook: failures become null.
+   *
+   * @param {(() => Promise<unknown>)[]} thunks - The tasks.
+   * @returns {Promise<unknown[]>} Their results.
+   */
+  const parallel = (thunks) => Promise.all(thunks.map((thunk) => thunk().catch(() => null)));
+
+  /**
+   * The pipeline hook: each item through every stage.
+   *
+   * @param {unknown[]} items - The items.
+   * @param {...((prev: unknown, item: unknown, index: number) => Promise<unknown>)} stages - The
+   *   stages.
+   * @returns {Promise<unknown[]>} Each item's last result.
+   */
+  const pipeline = (items, ...stages) => Promise.all(items.map(async (item, index) => {
+    let prev = item;
+    for (const stage of stages) prev = await stage(prev, item, index);
+    return prev;
+  }));
+
+  const result = await fn(agent, parallel, pipeline, (/** @type {string} */ title) => phases.push(title),
+    (/** @type {string} */ message) => logs.push(message), null, args, null);
+
+  return { result: JSON.parse(JSON.stringify(result ?? null)), calls, phases, logs };
 }

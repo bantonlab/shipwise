@@ -1,0 +1,122 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@xyflow/react/dist/style.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Tokens, shadcn style: every colour comes from here, so light and dark stay in step. */
+:root {
+  --background: #ffffff;
+  --surface: #fafafa;
+  --panel: #ffffff;
+  --foreground: #18181b;
+  --muted: #71717a;
+  --subtle: #a1a1aa;
+  --border: #e9e9ec;
+  --border-strong: #d4d4d8;
+  --hover: #f4f4f5;
+  --accent: #5e6ad2;
+  --accent-soft: #eef0fc;
+  --accent-fg: #ffffff;
+  --ring: rgba(94, 106, 210, 0.35);
+  --success: #16a34a;
+  --success-soft: #ecfdf3;
+  --warning: #d97706;
+  --warning-soft: #fff7e6;
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --grid: #e4e4e7;
+  --shadow: 0 1px 2px rgba(16, 16, 20, 0.04), 0 2px 8px rgba(16, 16, 20, 0.04);
+  --shadow-lg: 0 8px 30px rgba(16, 16, 20, 0.08);
+  color-scheme: light;
+}
+
+.dark {
+  --background: #0e0e10;
+  --surface: #121214;
+  --panel: #17171a;
+  --foreground: #ececef;
+  --muted: #8b8b94;
+  --subtle: #5d5d66;
+  --border: #232328;
+  --border-strong: #2f2f36;
+  --hover: #1d1d21;
+  --accent: #7c86ff;
+  --accent-soft: #1f2140;
+  --accent-fg: #ffffff;
+  --ring: rgba(124, 134, 255, 0.4);
+  --success: #4ade80;
+  --success-soft: #0f2a1a;
+  --warning: #fbbf24;
+  --warning-soft: #2e2410;
+  --danger: #f87171;
+  --danger-soft: #2f1414;
+  --grid: #26262c;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 10px 40px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-panel: var(--panel);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-hover: var(--hover);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-fg: var(--accent-fg);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+::selection { background: var(--ring); }
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* React Flow, in the app's colours */
+.react-flow { --xy-background-color: var(--surface); --xy-edge-stroke: var(--border-strong);
+  --xy-edge-stroke-selected: var(--accent); --xy-connectionline-stroke: var(--accent);
+  --xy-handle-background-color: var(--panel); --xy-handle-border-color: var(--border-strong);
+  --xy-minimap-background-color: var(--panel); --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--hover); --xy-controls-button-color: var(--muted);
+  --xy-controls-button-border-color: var(--border); --xy-attribution-background-color: transparent; }
+.react-flow__controls { box-shadow: var(--shadow); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.react-flow__handle { width: 9px; height: 9px; border-width: 1.5px; transition: transform .12s, border-color .12s; }
+.react-flow__handle:hover { transform: scale(1.35); border-color: var(--accent); }
+.react-flow__edge-path { stroke-width: 1.5; }
+.react-flow__edge.selected .react-flow__edge-path { stroke-width: 2; }
+.react-flow__attribution { display: none; }
+
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 var(--ring); } 70% { box-shadow: 0 0 0 8px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.pulse-ring { animation: pulse-ring 1.8s ease-out infinite; }
+@keyframes dash { to { stroke-dashoffset: -16; } }
+.edge-live .react-flow__edge-path { stroke: var(--accent); stroke-dasharray: 5 3; animation: dash .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .pulse-ring, .edge-live .react-flow__edge-path { animation: none; } }
+
+/* the select's chevron, as a background so it needs no extra markup */
+.select-chevron {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b8b94' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 10px center;
+}

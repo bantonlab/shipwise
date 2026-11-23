@@ -1,6 +1,6 @@
 ---
 name: build
-description: Implement planned tasks the way a careful maintainer would: think first, smallest correct change, verified. Used by /shipwise to build and to fix review findings.
+description: Implement planned tasks the way a careful maintainer would: think first, smallest correct change, verified. Used by shipwise workflows to build and to fix review findings, and by hand.
 ---
 
 Starting point from shipwise. Fill in "This repo" for this codebase, then delete this line.

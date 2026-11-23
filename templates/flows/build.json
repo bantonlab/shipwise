@@ -1,0 +1,188 @@
+{
+  "version": 2,
+  "name": "build",
+  "description": "Implement a task, commit and test it, review its UI, then hand it to you. Changes you ask for go back to the same implementer, who still has the context.",
+  "whenToUse": "Simple features and fixes: /shipwise build <task>.",
+  "args": [],
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "start",
+      "title": "Task",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "implement",
+      "kind": "agent",
+      "title": "Implement",
+      "x": 0,
+      "y": 150,
+      "context": "fresh",
+      "skill": "build",
+      "prompt": "Implement the task, following CLAUDE.md and the repo's skills for the area you touch. Don't commit; the next step does.",
+      "outputs": [
+        {
+          "name": "decisions",
+          "type": "list of text",
+          "description": "calls a person might make differently"
+        },
+        {
+          "name": "check_by_hand",
+          "type": "list of text",
+          "description": "what a person should try to see it works"
+        }
+      ]
+    },
+    {
+      "id": "commit",
+      "kind": "agent",
+      "title": "Commit and test",
+      "x": 0,
+      "y": 300,
+      "context": "handoff",
+      "skill": "commit-testing",
+      "brief": "The uncommitted changes implement the task. What the implementer said:\n{{implement.summary}}",
+      "prompt": "Run the checks, add the tests the change needs, fix failures, then commit.",
+      "outputs": [
+        {
+          "name": "commit",
+          "type": "text",
+          "description": "the commit's hash and subject, or empty when nothing was committed"
+        },
+        {
+          "name": "open",
+          "type": "list of text",
+          "description": "what still fails or wasn't verified"
+        }
+      ]
+    },
+    {
+      "id": "ui_review",
+      "kind": "agent",
+      "title": "UI review",
+      "x": 0,
+      "y": 450,
+      "context": "handoff",
+      "skill": "ui-review",
+      "brief": "Look at the commit just made: {{commit.commit}}\n\nWhat the implementer said:\n{{implement.summary}}",
+      "prompt": "Review the UI this change touches, as the person using it would, and fix what's clearly wrong. Leave your fixes uncommitted so the person reviewing sees them. If no UI changed, say so and stop.",
+      "outputs": [
+        {
+          "name": "looked_at",
+          "type": "text",
+          "description": "the screens and how: running, or code only; or that no UI changed"
+        },
+        {
+          "name": "fixed",
+          "type": "list of text",
+          "description": "what you fixed, left uncommitted"
+        },
+        {
+          "name": "for_you",
+          "type": "list of text",
+          "description": "judgment calls and problems left for the person, each with where to look"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "kind": "gate",
+      "title": "Your review",
+      "x": 0,
+      "y": 600,
+      "question": "Try the change and review it: commit {{commit.commit}}, plus any UI fixes left uncommitted.\n\nCalls you might make differently: {{implement.decisions}}\nTry by hand: {{implement.check_by_hand}}\nFrom the UI review: {{ui_review.for_you}}\n\nApprove, or say what to change."
+    },
+    {
+      "id": "feedback",
+      "kind": "agent",
+      "title": "Apply feedback",
+      "x": 360,
+      "y": 600,
+      "context": "continue",
+      "from": "implement",
+      "prompt": "The person reviewed your work and asked for changes:\n\n{{review.feedback}}\n\nApply them, following CLAUDE.md and the repo's skills. Don't commit; the next step does."
+    },
+    {
+      "id": "recommit",
+      "kind": "agent",
+      "title": "Commit and test again",
+      "x": 0,
+      "y": 750,
+      "context": "handoff",
+      "skill": "commit-testing",
+      "brief": "The person approved the work. Fixes from the UI review may be uncommitted: {{ui_review.fixed}}",
+      "prompt": "Run the checks and commit whatever is uncommitted. If nothing is, say so.",
+      "outputs": [
+        {
+          "name": "commit",
+          "type": "text",
+          "description": "the commit's hash and subject, or empty when nothing was committed"
+        },
+        {
+          "name": "open",
+          "type": "list of text",
+          "description": "what still fails or wasn't verified"
+        }
+      ]
+    },
+    {
+      "id": "end",
+      "kind": "end",
+      "title": "Done",
+      "x": 0,
+      "y": 900
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "start",
+      "to": "implement",
+      "on": "next"
+    },
+    {
+      "id": "e2",
+      "from": "implement",
+      "to": "commit",
+      "on": "next"
+    },
+    {
+      "id": "e3",
+      "from": "commit",
+      "to": "ui_review",
+      "on": "next"
+    },
+    {
+      "id": "e4",
+      "from": "ui_review",
+      "to": "review",
+      "on": "next"
+    },
+    {
+      "id": "e5",
+      "from": "review",
+      "to": "recommit",
+      "on": "approved"
+    },
+    {
+      "id": "e6",
+      "from": "review",
+      "to": "feedback",
+      "on": "changes",
+      "max": 3
+    },
+    {
+      "id": "e7",
+      "from": "feedback",
+      "to": "commit",
+      "on": "next"
+    },
+    {
+      "id": "e8",
+      "from": "recommit",
+      "to": "end",
+      "on": "next"
+    }
+  ]
+}

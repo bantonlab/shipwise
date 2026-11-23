@@ -19,15 +19,15 @@ getting it wrong.
    can later see which checks fire and which never do.
 5. **Point to the source of truth instead of copying it.** Write "Compare against
    `docs/api-conventions.md`" rather than pasting the document in.
-6. **Leave out output format and process.** The `shipwise-reviewer` and `shipwise-tester` agents
-   define how findings and results are reported, so skills don't repeat them.
+6. **Leave out output format and process.** The workflow step that uses a skill says what to
+   report and in what shape, so skills don't repeat it.
 7. **Leave out shared facts.** Deployment topology and environments go in CLAUDE.md,
    which every session loads.
-8. **Edit only `shipwise/skills/`.** A pack's original is overridden there first
-   (`./shipwise/cli override <name>`), then edited like any other repo skill.
+8. **Edit the repo's copy.** Skills in `.claude/skills/` are the repo's own, imported ones
+   included (`shipwise import` copies them there), so tailor them in place.
 9. **Write the description for choosing, not marketing.** Describe what the skill reviews
-   and when it applies. `/shipwise` picks review skills by reading their descriptions, so the
-   description and Scope line decide whether a skill runs.
+   and when it applies. Workflow steps name their skill directly, but people (and Claude
+   outside workflows) pick skills by their description and Scope line.
 
 ## Review skill skeleton
 
@@ -53,19 +53,3 @@ Checks
 - FE-07 No dangerouslySetInnerHTML without sanitize() from lib/html.
 - ...
 ```
-
-## Rubric anchors
-
-`shipwise/rubric.md` is scored by a fresh agent that sees only the code, the review
-findings and the test report. An anchor works when two scorers given the same change would
-pick the same number.
-
-- **Describe evidence, not effort.** "An input that slips past a guard" can be checked;
-  "carefully handles edge cases" can't.
-- **Name this repo's things:** the reference screens for `ui`, the boundaries for `design`, the
-  deploy order for `data`.
-- **Sharpen the anchor the scorer misread.** When the retro finds a gap between the scorer and
-  the user, move the deciding evidence into the anchor the user's score points to. Don't add
-  a new dimension for it.
-- **Keep the ids.** scores.jsonl and the report track each dimension by its id, so rename a
-  dimension's title freely but never its id.

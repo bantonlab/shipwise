@@ -20,8 +20,10 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DIRS = ['bin', 'lib', 'scripts', 'templates/hooks', 'test'];
-const EXTENSIONS = new Set(['.js', '.mjs']);
+const DIRS = ['bin', 'lib', 'scripts', 'templates/hooks', 'test', 'ui'];
+const EXTENSIONS = new Set(['.js', '.mjs', '.jsx']);
+// built or installed code, not ours
+const SKIP = /(^|[\\/])(dist|node_modules)([\\/]|$)/;
 
 /**
  * A named function found in the syntax tree.
@@ -43,7 +45,7 @@ function sourceFiles() {
     if (!fs.existsSync(abs)) return [];
 
     return fs.readdirSync(abs, { recursive: true, encoding: 'utf8' })
-      .filter((file) => EXTENSIONS.has(path.extname(file)))
+      .filter((file) => EXTENSIONS.has(path.extname(file)) && !SKIP.test(file))
       .map((file) => path.join(dir, file));
   }).sort();
 }

@@ -19,7 +19,9 @@
       "x": 0,
       "y": 150,
       "context": "fresh",
-      "skill": "shp-build",
+      "skills": [
+        "shp-build"
+      ],
       "prompt": "Implement the task, following CLAUDE.md and the repo's skills for the area you touch. Don't commit; the next step does.",
       "outputs": [
         {
@@ -41,7 +43,9 @@
       "x": 0,
       "y": 300,
       "context": "handoff",
-      "skill": "shp-commit-testing",
+      "skills": [
+        "shp-commit-testing"
+      ],
       "brief": "The uncommitted changes implement the task. What the implementer said:\n{{implement.summary}}",
       "prompt": "Run the checks, add the tests the change needs, fix failures, then commit.",
       "outputs": [
@@ -64,7 +68,9 @@
       "x": 0,
       "y": 450,
       "context": "handoff",
-      "skill": "shp-ui-review",
+      "skills": [
+        "shp-ui-review"
+      ],
       "brief": "Look at the commit just made: {{commit.commit}}\n\nWhat the implementer said:\n{{implement.summary}}",
       "prompt": "Review the UI this change touches, as the person using it would, and fix what's clearly wrong. Leave your fixes uncommitted so the person reviewing sees them. If no UI changed, say so and stop.",
       "outputs": [
@@ -110,7 +116,9 @@
       "x": 0,
       "y": 750,
       "context": "handoff",
-      "skill": "shp-commit-testing",
+      "skills": [
+        "shp-commit-testing"
+      ],
       "brief": "The person approved the work. Fixes from the UI review may be uncommitted: {{ui_review.fixed}}",
       "prompt": "Run the checks and commit whatever is uncommitted. If nothing is, say so.",
       "outputs": [

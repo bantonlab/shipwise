@@ -2,11 +2,11 @@
  * The panel beside the canvas: the selected node's settings, the selected edge's, or, with
  * nothing selected, the workflow's own.
  */
-import { Braces, Plus, Trash2, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { ArrowUp, Braces, Plus, Trash2, X } from 'lucide-react';
+import { Fragment, useRef, useState } from 'react';
 import { KIND_META } from './canvas.jsx';
 import { Badge, Button, Field, Input, Section, Segmented, Select, Textarea } from './ui.jsx';
-import { outcomesFor, placeholdersFor } from '../flow.js';
+import { outcomesFor, placeholdersFor, setSkills, skillsOf } from '../flow.js';
 import { cx } from '../lib.js';
 
 /**
@@ -59,32 +59,38 @@ export function TemplateField({ label, hint, value, onChange, placeholders, plac
       {focused && (
         <div className="space-y-1.5 rounded-lg border border-border bg-surface p-2.5">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-subtle"><Braces size={12} /> Insert what earlier steps returned</div>
-          {placeholders.map((group, index) => (
-            <div key={group.group} className="space-y-1.5">
-              {group.later && !placeholders[index - 1]?.later && (
-                <div className="border-t border-border pt-1.5 text-[11px] text-subtle">
-                  Only on a repeat pass, after the run loops back here. Empty the first time.
+          <div className="grid grid-cols-[minmax(0,7.5rem)_1fr] items-baseline gap-x-3 gap-y-1.5">
+            <div className="border-b border-border pb-1 text-[10.5px] font-semibold uppercase tracking-wide text-subtle">Step</div>
+            <div className="border-b border-border pb-1 text-[10.5px] font-semibold uppercase tracking-wide text-subtle">Its values</div>
+            {placeholders.map((group, index) => (
+              <Fragment key={group.group}>
+                {group.later && !placeholders[index - 1]?.later && (
+                  <div className="col-span-2 border-t border-border pt-1.5 text-[11px] leading-snug text-subtle">
+                    Only on a repeat pass, after the run loops back here. Empty the first time.
+                  </div>
+                )}
+                <div className={cx('truncate text-[11.5px] text-muted', group.later && 'opacity-60')} title={group.group}>
+                  {group.group}
                 </div>
-              )}
-              <div className={cx('flex flex-wrap items-center gap-1', group.later && 'opacity-60')}>
-                <span className="mr-1 text-[11px] text-muted">{group.group}</span>
-                {group.items.map((item) => (
-                  <button
-                    key={item.ref}
-                    type="button"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => insert(item.ref)}
-                    onMouseEnter={() => setHovered(item)}
-                    onMouseLeave={() => setHovered(null)}
-                    title={item.hint}
-                    className="rounded-md bg-accent-soft px-1.5 py-px font-mono text-[11px] text-accent hover:opacity-80 cursor-pointer"
-                  >
-                    {item.ref.includes('.') ? item.ref.slice(item.ref.indexOf('.') + 1) : item.ref}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
+                <div className={cx('flex flex-wrap gap-1', group.later && 'opacity-60')}>
+                  {group.items.map((item) => (
+                    <button
+                      key={item.ref}
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => insert(item.ref)}
+                      onMouseEnter={() => setHovered(item)}
+                      onMouseLeave={() => setHovered(null)}
+                      title={item.hint}
+                      className="rounded-md bg-accent-soft px-1.5 py-px font-mono text-[11px] text-accent hover:opacity-80 cursor-pointer"
+                    >
+                      {item.ref.includes('.') ? item.ref.slice(item.ref.indexOf('.') + 1) : item.ref}
+                    </button>
+                  ))}
+                </div>
+              </Fragment>
+            ))}
+          </div>
           <p className="min-h-8 border-t border-border pt-1.5 text-[11.5px] leading-snug text-muted">
             {hovered
               ? <><code className="font-mono text-accent">{`{{${hovered.ref}}}`}</code> {hovered.hint}</>
@@ -97,42 +103,68 @@ export function TemplateField({ label, hint, value, onChange, placeholders, plac
 }
 
 /**
- * A select of the skills an agent can follow: the repo's, then installed ones by pack.
+ * The skills an agent follows, in order, and a select to add another: the repo's skills, then
+ * installed ones by pack.
  *
  * @param {object} props - Its props.
- * @param {string | undefined} props.value - The chosen skill.
- * @param {(value: string | undefined) => void} props.onChange - Called with the new choice.
+ * @param {string[]} props.value - The chosen skills, in order.
+ * @param {(value: string[]) => void} props.onChange - Called with the new list.
  * @param {any[]} props.skills - The skills the server offers.
- * @returns {import('react').ReactNode} The select.
+ * @returns {import('react').ReactNode} The picker.
  */
-export function SkillSelect({ value, onChange, skills }) {
+export function SkillsPicker({ value, onChange, skills }) {
+  const byName = new Map(skills.map((skill) => [skill.name, skill]));
   /** @type {Map<string, any[]>} */
   const groups = new Map();
   for (const skill of skills) {
+    if (value.includes(skill.name)) continue;
     const group = skill.source === 'repo' ? 'This repo' : `Installed: ${skill.source}`;
     groups.set(group, [...(groups.get(group) ?? []), skill]);
   }
-  const known = skills.some((skill) => skill.name === value);
+  /**
+   * Moves a skill one place earlier.
+   *
+   * @param {number} index - Which.
+   */
+  const raise = (index) => {
+    const next = [...value];
+    [next[index - 1], next[index]] = [next[index], next[index - 1]];
+    onChange(next);
+  };
 
   return (
-    <Select value={value ?? ''} onChange={(event) => onChange(event.target.value || undefined)}>
-      <option value="">No skill</option>
-      {value && !known && <option value={value}>{value} (not found here)</option>}
-      {[...groups].map(([group, items]) => (
-        <optgroup key={group} label={group}>
-          {items.map((skill) => (
-            <option
-              key={skill.name}
-              value={skill.name}
-              disabled={skill.typedOnly && skill.name !== value}
-              title={skill.description}
-            >
-              {skill.typedOnly ? `${skill.name} (typed only)` : skill.name}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </Select>
+    <div className="space-y-1.5">
+      {value.map((name, index) => {
+        const known = byName.get(name);
+        return (
+          <div key={name} className="flex items-center gap-1 rounded-lg border border-border bg-surface py-0.5 pl-2.5 pr-0.5">
+            <span className="w-4 shrink-0 text-[11px] tabular-nums text-subtle">{index + 1}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={known?.description ?? `${name} isn't installed here`}>
+              {name}
+            </span>
+            {!known && <Badge tone="warning">not found here</Badge>}
+            {index > 0 && (
+              <Button size="icon" variant="ghost" title="Follow it earlier" onClick={() => raise(index)}><ArrowUp size={13} /></Button>
+            )}
+            <Button size="icon" variant="ghost" title="Remove" onClick={() => onChange(value.filter((each) => each !== name))}>
+              <X size={13} />
+            </Button>
+          </div>
+        );
+      })}
+      <Select value="" onChange={(event) => { if (event.target.value) onChange([...value, event.target.value]); }}>
+        <option value="">{value.length ? 'Add another skill…' : 'Add a skill…'}</option>
+        {[...groups].map(([group, items]) => (
+          <optgroup key={group} label={group}>
+            {items.map((skill) => (
+              <option key={skill.name} value={skill.name} disabled={skill.typedOnly} title={skill.description}>
+                {skill.typedOnly ? `${skill.name} (typed only)` : skill.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </Select>
+    </div>
   );
 }
 
@@ -161,7 +193,7 @@ function OutputsEditor({ outputs, types, onChange }) {
           <div className="flex gap-2">
             <Input value={field.name} placeholder="name" onChange={(e) => set(index, { name: e.target.value })} className="min-w-0 flex-1 font-mono text-[12px]" />
             <div className="w-32 shrink-0">
-              <Select value={field.type} onChange={(e) => set(index, { type: e.target.value })}>
+              <Select value={field.type ?? 'text'} onChange={(e) => set(index, { type: e.target.value })}>
                 {types.map((type) => <option key={type} value={type}>{type}</option>)}
               </Select>
             </div>
@@ -317,9 +349,14 @@ export function NodeInspector({ flow, node, update, remove, skills, catalog, pro
             )}
           </Section>
           <Section title="Instructions">
-            <Field label="Skill" hint="The agent follows it: the repo's copy, or an installed one by name.">
-              <SkillSelect value={node.skill} onChange={(skill) => set({ skill })} skills={skills} />
-            </Field>
+            {/* not a Field: a label around the picker's buttons would press one on any click */}
+            <div className="space-y-1.5">
+              <div className="text-[12px] font-medium text-muted">Skills</div>
+              <SkillsPicker value={skillsOf(node)} onChange={(list) => update((target) => setSkills(target, list))} skills={skills} />
+              <p className="text-[12px] leading-snug text-subtle">
+                The agent follows each: the repo's copy, or an installed one by name. Where they disagree, the first wins.
+              </p>
+            </div>
             <TemplateField
               label="Prompt"
               value={node.prompt ?? ''}
@@ -428,7 +465,7 @@ function ParallelSettings({ node, set, update, skills, catalog, placeholders }) 
               <Input value={agent.label ?? ''} placeholder="label" onChange={(e) => update((n) => { n.agents[index].label = e.target.value; })} />
               <Button size="icon" variant="ghost" title="Remove agent" onClick={() => update((n) => { n.agents.splice(index, 1); })}><X size={14} /></Button>
             </div>
-            <SkillSelect value={agent.skill} skills={skills} onChange={(skill) => update((n) => { if (skill) n.agents[index].skill = skill; else delete n.agents[index].skill; })} />
+            <SkillsPicker value={skillsOf(agent)} skills={skills} onChange={(list) => update((n) => setSkills(n.agents[index], list))} />
             <TemplateField
               label="Prompt"
               value={agent.prompt ?? ''}

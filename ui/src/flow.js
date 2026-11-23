@@ -98,7 +98,7 @@ const BUILT_IN_HINTS = /** @type {Record<string, Record<string, string>>} */ ({
 function hintFor(node, field) {
   if (node.kind === 'agent' && field === 'passed') return `Its yes/no answer to: ${node.decides}`;
   const declared = (node.outputs ?? []).find((/** @type {any} */ f) => f.name === field);
-  if (declared) return `${declared.description || `A ${declared.type}`}. A field this node declares.`;
+  if (declared) return `${declared.description || `A ${declared.type ?? 'text'}`}. A field this node declares.`;
   return BUILT_IN_HINTS[node.kind]?.[field] ?? '';
 }
 
@@ -122,7 +122,7 @@ function hintFor(node, field) {
  */
 export function placeholdersFor(flow, id) {
   const run = {
-    group: 'Run',
+    group: 'This run',
     later: false,
     items: [
       { ref: 'task', hint: 'The task given to /shipwise.' },
@@ -349,4 +349,53 @@ export function copyOf(flow, node) {
   const title = `${node.title || node.id} copy`;
   const id = freeId(flow.nodes.map((/** @type {any} */ n) => n.id), title);
   return { ...structuredClone(node), id, title, ...freeSpot(flow, { x: (node.x ?? 0) + 40, y: (node.y ?? 0) + 40 }) };
+}
+
+/**
+ * The skills an agent follows, in order: its skills list, or the one skill older flows name.
+ * Matches skillsOf in lib/flow.js.
+ *
+ * @param {any} target - An agent node, or one agent of a parallel node.
+ * @returns {string[]} The skill names.
+ */
+export function skillsOf(target) {
+  if (Array.isArray(target?.skills)) return target.skills;
+  return typeof target?.skill === 'string' && target.skill ? [target.skill] : [];
+}
+
+/**
+ * Sets the skills an agent follows, writing the list and dropping the older single skill.
+ *
+ * @param {any} target - An agent node, or one agent of a parallel node, changed in place.
+ * @param {string[]} skills - The skills, in order.
+ */
+export function setSkills(target, skills) {
+  delete target.skill;
+  if (skills.length) target.skills = skills;
+  else delete target.skills;
+}
+
+/**
+ * The card nearest a point, for a connection dropped near a card rather than on one of its
+ * connection points: the one whose box is closest (0 inside it), within reach.
+ *
+ * @param {{ id: string, x: number, y: number, width: number, height: number }[]} boxes - The
+ *   cards, in flow coordinates.
+ * @param {{ x: number, y: number }} point - Where the drop was, in flow coordinates.
+ * @param {number} reach - How far from a card a drop still counts, in flow units.
+ * @returns {string | null} The nearest card's id, or null when none is within reach.
+ */
+export function nearestBox(boxes, point, reach) {
+  let best = null;
+  let bestDistance = reach;
+  for (const box of boxes) {
+    const dx = Math.max(box.x - point.x, 0, point.x - (box.x + box.width));
+    const dy = Math.max(box.y - point.y, 0, point.y - (box.y + box.height));
+    const distance = Math.hypot(dx, dy);
+    if (distance <= bestDistance) {
+      best = box.id;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }

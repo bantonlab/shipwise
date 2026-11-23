@@ -114,3 +114,17 @@ test('a node out of turn, or a workflow with errors, is refused', () => {
   saveFlow(root, 'broken', { version: 2, name: 'broken', description: 'd', nodes: [], edges: [] });
   assert.throws(() => startRun(root, 'broken', { task: 'x' }), /errors/);
 });
+
+test("an agent's prompt tells it to follow each of its skills, in order", () => {
+  const root = repoWithBuild();
+  const flow = JSON.parse(fs.readFileSync(path.join(PKG, 'templates', 'flows', 'build.json'), 'utf8'));
+  const first = flow.nodes.find((/** @type {any} */ n) => n.kind === 'agent');
+  first.skills = ['shp-build', 'pstack:deslop'];
+  saveFlow(root, 'build', flow);
+  const { action } = startRun(root, 'build', { task: 'Add a dark mode toggle', session: 'sess-1' });
+
+  const prompt = String(action.prompt);
+  assert.match(prompt, /the earlier one wins/);
+  assert.ok(prompt.indexOf('shp-build') < prompt.indexOf('pstack:deslop'), 'in the order listed');
+  assert.match(prompt, /Load the pstack:deslop skill with the Skill tool/);
+});

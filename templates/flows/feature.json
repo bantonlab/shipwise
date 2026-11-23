@@ -19,7 +19,9 @@
       "x": 0,
       "y": 150,
       "context": "fresh",
-      "skill": "shp-plan",
+      "skills": [
+        "shp-plan"
+      ],
       "prompt": "Plan the task. Read the code it touches first, and don't write any code yet.",
       "outputs": [
         {
@@ -71,7 +73,9 @@
       "y": 450,
       "context": "continue",
       "from": "plan",
-      "skill": "shp-build",
+      "skills": [
+        "shp-build"
+      ],
       "prompt": "The plan is approved. Implement it, following CLAUDE.md and the repo's skills. The person's notes, if any: {{approve_plan.feedback}}\n\nDon't commit; the next step does.",
       "outputs": [
         {
@@ -93,7 +97,9 @@
       "x": 0,
       "y": 600,
       "context": "handoff",
-      "skill": "shp-commit-testing",
+      "skills": [
+        "shp-commit-testing"
+      ],
       "brief": "The uncommitted changes implement the task. What the implementer said:\n{{implement.summary}}",
       "prompt": "Run the checks, add the tests the change needs, fix failures, then commit.",
       "outputs": [
@@ -119,32 +125,44 @@
       "agents": [
         {
           "label": "review-core",
-          "skill": "shp-review-core",
+          "skills": [
+            "shp-review-core"
+          ],
           "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
         },
         {
           "label": "review-architecture",
-          "skill": "shp-review-architecture",
+          "skills": [
+            "shp-review-architecture"
+          ],
           "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
         },
         {
           "label": "review-frontend",
-          "skill": "shp-review-frontend",
+          "skills": [
+            "shp-review-frontend"
+          ],
           "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
         },
         {
           "label": "review-backend",
-          "skill": "shp-review-backend",
+          "skills": [
+            "shp-review-backend"
+          ],
           "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
         },
         {
           "label": "review-data",
-          "skill": "shp-review-data",
+          "skills": [
+            "shp-review-data"
+          ],
           "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
         },
         {
           "label": "test-review",
-          "skill": "shp-test-review",
+          "skills": [
+            "shp-test-review"
+          ],
           "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
         }
       ],
@@ -178,7 +196,9 @@
       "x": 0,
       "y": 900,
       "context": "handoff",
-      "skill": "shp-ui-review",
+      "skills": [
+        "shp-ui-review"
+      ],
       "brief": "Look at the commit just made: {{commit.commit}}\n\nWhat the implementer said:\n{{implement.summary}}",
       "prompt": "Review the UI this change touches, as the person using it would, and fix what's clearly wrong. Leave your fixes uncommitted so the person reviewing sees them. If no UI changed, say so and stop.",
       "outputs": [
@@ -224,7 +244,9 @@
       "x": 0,
       "y": 1200,
       "context": "handoff",
-      "skill": "shp-commit-testing",
+      "skills": [
+        "shp-commit-testing"
+      ],
       "brief": "The person approved the work. Fixes from the UI review may be uncommitted: {{ui_review.fixed}}",
       "prompt": "Run the checks and commit whatever is uncommitted. If nothing is, say so.",
       "outputs": [

@@ -49,7 +49,7 @@ learned, propose nothing.
 
 **Edit only files in this repo.** Never edit `~/.claude/`, a plugin, or a skill installed on
 the machine. To change an installed skill, import it first
-(`npx -y github:bantonlab/shipwise#ebfaa39af32fc9f0ce83606dd3697be55cb55eda import <pack>:<name>`), then edit the repo's copy.
+(`npx -y github:bantonlab/shipwise#40d34cfbea13e4a396764511c884293360a0e8e1 import <pack>:<name>`), then edit the repo's copy.
 
 ## 4. One approval
 

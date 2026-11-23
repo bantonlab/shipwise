@@ -46,10 +46,11 @@ the diff, so never commit.
    - `shp-review-architecture`: the real module map
    - `shp-review-data` and `shp-review-frontend`: the real conventions
    Delete skills for areas the repo doesn't have, after checking that no workflow names them:
-   `grep -l '"skill": "<name>"' .claude/shipwise/workflows/*.json`.
+   `grep -l '"<name>"' .claude/shipwise/workflows/*.json`.
 4. **Check the workflows.** Run `{{SHIPWISE_CLI}} check`. If you deleted a skill a
-   default workflow uses, take it out of that workflow: remove the `"skill"` line from the
-   node, or the reviewer from a parallel node's `agents`. Change nothing else in the workflow
+   default workflow uses, take it out of that workflow: remove its name from the node's
+   `"skills"` list (or the node's `"skill"` line, in older workflows), or the reviewer from a
+   parallel node's `agents`. Change nothing else in the workflow
    files; the user shapes them on the canvas (`npx github:bantonlab/shipwise`).
 5. **Finish** in at most five lines:
    - what you filled in

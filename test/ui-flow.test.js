@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { checkFlow } from '../lib/flow.js';
-import { addAfter, freeBranches, insertOnEdge, newNode, placeholdersFor } from '../ui/src/flow.js';
+import { addAfter, freeBranches, insertOnEdge, nearestBox, newNode, placeholdersFor } from '../ui/src/flow.js';
 import { PKG } from './helpers.js';
 
 /**
@@ -50,4 +50,15 @@ test('a card offers only the branches it has no edge for, and adding after one u
   const added = newNode(flow, 'agent', { x: 0, y: 2000 });
   addAfter(flow, gate.id, added);
   assert.ok(!flow.edges.some((/** @type {any} */ e) => e.to === added.id), 'a gate with both outcomes used gets no new edge');
+});
+
+test('a connection dropped near cards snaps to the closest one in reach, and to none out of reach', () => {
+  const boxes = [
+    { id: 'a', x: 0, y: 0, width: 260, height: 90 },
+    { id: 'b', x: 0, y: 150, width: 260, height: 90 },
+  ];
+
+  assert.equal(nearestBox(boxes, { x: 100, y: 40 }, 120), 'a', 'inside a card');
+  assert.equal(nearestBox(boxes, { x: 100, y: 130 }, 120), 'b', 'between two, nearer the second');
+  assert.equal(nearestBox(boxes, { x: 500, y: 40 }, 120), null, 'too far from both');
 });

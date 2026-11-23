@@ -88,3 +88,19 @@ test('placeholders fill from the task, args and earlier outputs', () => {
   assert.deepEqual(fieldsOf({ kind: 'agent', decides: 'q', outputs: [{ name: 'commit', type: 'text' }] }),
     ['summary', 'passed', 'commit']);
 });
+
+test('an agent follows a list of skills, and older flows naming one skill still pass', () => {
+  /**
+   * A flow with its agent's skills changed, and its errors as one string.
+   *
+   * @param {Record<string, unknown>} fields - The skill fields to set on the agent.
+   * @returns {string} Its errors.
+   */
+  const errors = (fields) => checkFlow(small((f) => { Object.assign(f.nodes[1], fields); })).errors.join('\n');
+
+  assert.equal(errors({ skills: ['shp-build', 'pstack:deslop'] }), '');
+  assert.equal(errors({ skill: 'shp-build' }), '');
+  assert.match(errors({ skill: 'shp-build', skills: ['shp-plan'] }), /skills list only/);
+  assert.match(errors({ skills: ['shp-build', 'shp-build'] }), /twice/);
+  assert.match(errors({ skills: ['../etc'] }), /isn't a skill name/);
+});

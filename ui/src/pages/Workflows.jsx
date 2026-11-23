@@ -1,12 +1,13 @@
 /**
  * The Workflows tab: the repo's workflows on the left, the selected one on a canvas, and the
  * inspector on the right. Drag node kinds from the palette onto the canvas, drag from a
- * node's side (or its pass, fail, approved or changes tab) to another node to connect them,
- * and right-click the canvas, a node or a transition for what you can do there.
+ * node's side (or its pass, fail, approved or changes tab) to another node to connect them (a
+ * drop near a card snaps to it), and right-click the canvas, a node or a transition for what
+ * you can do there.
  */
 import {
-  Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, ReactFlowProvider, useEdgesState,
-  useNodesState, useReactFlow,
+  Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, ReactFlowProvider, ViewportPortal,
+  useConnection, useEdgesState, useNodesState, useReactFlow,
 } from '@xyflow/react';
 import {
   AlertTriangle, Check, CheckCircle2, Copy, CornerDownRight, FileCode2, GitBranch, Maximize, Plus, Save, Trash2, Workflow,
@@ -17,13 +18,58 @@ import { ContextMenu } from '../components/context-menu.jsx';
 import { EdgeInspector, FlowSettings, NodeInspector } from '../components/inspector.jsx';
 import { Button, CopyCommand, Empty, Input, Textarea } from '../components/ui.jsx';
 import {
-  addAfter, copyOf, freeBranches, freeId, freeSpot, insertOnEdge, newNode, nextOutcome, nodeAfter, outcomesFor, problemsOf,
-  starterFlow,
+  addAfter, copyOf, freeBranches, freeId, freeSpot, insertOnEdge, nearestBox, newNode, nextOutcome, nodeAfter, outcomesFor,
+  problemsOf, starterFlow,
 } from '../flow.js';
 import { api, cx, messageOf } from '../lib.js';
 
 const PALETTE = ['agent', 'parallel', 'command', 'gate', 'end'];
 const DRAG_TYPE = 'application/x-shipwise-node';
+/** How far from a card a connection dropped in the open still snaps to it, in flow units. */
+const SNAP_REACH = 120;
+
+/**
+ * The cards a connection from a node can snap to, as boxes: every other card but the start.
+ *
+ * @param {any[]} nodes - React Flow's nodes, as measured.
+ * @param {string} from - The node the connection comes from.
+ * @returns {{ id: string, x: number, y: number, width: number, height: number }[]} Their boxes.
+ */
+function snapBoxes(nodes, from) {
+  return nodes
+    .filter((node) => node.id !== from && node.data?.node?.kind !== 'start')
+    .map((node) => ({
+      id: node.id,
+      x: node.position.x,
+      y: node.position.y,
+      width: node.measured?.width ?? 260,
+      height: node.measured?.height ?? 90,
+    }));
+}
+
+/**
+ * While a connection is dragged in the open, a ring around the card it will snap to on drop.
+ *
+ * @param {object} props - Its props.
+ * @param {any[]} props.nodes - React Flow's nodes, as measured.
+ * @returns {import('react').ReactNode} The ring, or nothing.
+ */
+function SnapTarget({ nodes }) {
+  const connection = useConnection();
+  if (!connection.inProgress || connection.toHandle) return null;
+  const boxes = snapBoxes(nodes, connection.fromNode.id);
+  const target = boxes.find((box) => box.id === nearestBox(boxes, connection.to, SNAP_REACH));
+  if (!target) return null;
+
+  return (
+    <ViewportPortal>
+      <div
+        className="pointer-events-none absolute rounded-[16px] border-2 border-accent shadow-[0_0_0_4px_var(--ring)]"
+        style={{ transform: `translate(${target.x - 5}px, ${target.y - 5}px)`, width: target.width + 10, height: target.height + 10 }}
+      />
+    </ViewportPortal>
+  );
+}
 
 /**
  * The Workflows tab.
@@ -335,6 +381,30 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
   };
 
   /**
+   * Connects two nodes: a drag from a card's pass, fail, approved or changes tab makes that
+   * edge, and a drag from its side makes the first outcome it has free.
+   *
+   * @param {string} source - The node dragged from.
+   * @param {string | null | undefined} sourceHandle - The point dragged from: a side, or
+   *   out:<outcome> for a tab.
+   * @param {string | null | undefined} target - The node dropped on.
+   */
+  const connect = (source, sourceHandle, target) => {
+    const from = draft.nodes.find((/** @type {any} */ n) => n.id === source);
+    const tab = sourceHandle?.startsWith('out:') ? sourceHandle.slice(4) : null;
+    const on = tab ? (freeBranches(draft, from).includes(tab) ? tab : null) : nextOutcome(draft, from);
+    if (!target || source === target) return;
+    if (!on) {
+      setError(`"${from?.title ?? source}" has no outcome left to connect. Select one of its transitions to change or delete it.`);
+      return;
+    }
+    setError('');
+    const id = freeId(draft.edges.map((/** @type {any} */ e) => e.id), 'e');
+    update((flow) => { flow.edges.push({ id, from: source, to: target, on }); });
+    setSelection({ type: 'edge', id });
+  };
+
+  /**
    * Deletes a node and its edges.
    *
    * @param {string} id - The node.
@@ -593,27 +663,21 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
               flow.edges = flow.edges.filter((/** @type {any} */ e) => !ids.has(e.id));
               setSelection(null);
             })}
-            onConnect={({ source, sourceHandle, target }) => {
-              const from = draft.nodes.find((/** @type {any} */ n) => n.id === source);
-              // a drag from a card's pass, fail, approved or changes tab makes that edge
-              const tab = sourceHandle?.startsWith('out:') ? sourceHandle.slice(4) : null;
-              const on = tab ? (freeBranches(draft, from).includes(tab) ? tab : null) : nextOutcome(draft, from);
-              if (!target || source === target) return;
-              if (!on) {
-                setError(`"${from?.title ?? source}" has no outcome left to connect. Select one of its transitions to change or delete it.`);
-                return;
-              }
-              setError('');
-              const id = freeId(draft.edges.map((/** @type {any} */ e) => e.id), 'e');
-              update((flow) => { flow.edges.push({ id, from: source, to: target, on }); });
-              setSelection({ type: 'edge', id });
+            onConnect={({ source, sourceHandle, target }) => connect(source, sourceHandle, target)}
+            onConnectEnd={(_event, state) => {
+              // dropped in the open, not on a connection point: snap to the nearest card in reach
+              if (state.isValid || !state.fromNode || !state.to) return;
+              const target = nearestBox(snapBoxes(nodes, state.fromNode.id), state.to, SNAP_REACH);
+              if (target) connect(state.fromNode.id, state.fromHandle?.id ?? null, target);
             }}
+            connectionRadius={30}
             deleteKeyCode={['Backspace', 'Delete']}
             minZoom={0.25}
             maxZoom={1.5}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="var(--grid)" />
+            <SnapTarget nodes={nodes} />
             <Controls showInteractive={false} position="bottom-left" />
             <MiniMap
               pannable

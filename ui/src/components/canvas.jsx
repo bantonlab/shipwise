@@ -7,6 +7,7 @@ import * as xyflow from '@xyflow/react';
 import {
   Bot, CheckCircle2, Circle, CircleAlert, CircleDot, Flag, Hand, Layers, Loader2, Play, SquareTerminal,
 } from 'lucide-react';
+import { skillsOf } from '../flow.js';
 import { cx } from '../lib.js';
 
 // @xyflow/react exports a Handle type as well as the component; TypeScript picks the type for
@@ -79,7 +80,7 @@ function details(node, byId) {
       return (
         <div className="flex flex-wrap gap-1">
           <span className={cx(chip, context === 'continue' && 'border-accent/30 text-accent bg-accent-soft')}>{label}</span>
-          {node.skill && <span className={chip}>{node.skill}</span>}
+          {skillsOf(node).map((skill) => <span key={skill} className={chip}>{skill}</span>)}
           {node.decides && <span className={chip}>pass/fail</span>}
         </div>
       );

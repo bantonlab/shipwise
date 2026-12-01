@@ -1,127 +1,123 @@
-// @ts-check
-/** Shared test fixtures: throwaway target repos, the CLI, and a signed-in dashboard client. */
-import { execFileSync, spawnSync } from 'node:child_process';
+/**
+ * Test helpers: temporary repos, and running a workflow script with stand-in hooks.
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const FAKE_BIN = path.join(PKG, 'test', 'fixtures', 'bin');
-export const USER = 'test-user';
+export const CLI = path.join(PKG, 'bin', 'shipwise.js');
 
-/** @param {string} cwd @param {string[]} args */
-export function git(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+/**
+ * A new temporary folder, removed when the process exits.
+ *
+ * @param {string} [prefix] - The folder name's start.
+ * @returns {string} Its path.
+ */
+export function tempDir(prefix = 'shipwise-test-') {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }
 
 /**
- * A git repo with sgb-orchestrator scaffolded the way `sgb init` does (without the setup
- * agent), on a feature branch, with a test command that passes.
- * @param {{ testCommand?: string, base?: string, bare?: boolean }} [opts]
- *   base: parent folder (Docker Desktop can only mount shared folders such as your home);
- *   bare: an initial commit on a feature branch, without sgb scaffolded
+ * A new temporary git repo.
+ *
+ * @returns {string} Its root.
  */
-export function makeRepo(opts = {}) {
-  const base = opts.base ?? os.tmpdir();
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(base, 'sgb-test-')));
-  git(root, ['init', '-q', '-b', 'main']);
-  git(root, ['config', 'user.name', 'Test User']);
-  git(root, ['config', 'user.email', 'test@example.invalid']);
-  git(root, ['config', 'commit.gpgsign', 'false']);
-  if (opts.bare) {
-    fs.writeFileSync(path.join(root, 'CLAUDE.md'), '# Project\n\n## Suggestions\n');
-    git(root, ['add', '-A']);
-    git(root, ['commit', '-q', '-m', 'init']);
-    git(root, ['checkout', '-q', '-b', 'feature']);
-    return root;
-  }
-  const cfg = JSON.parse(fs.readFileSync(path.join(PKG, 'templates', 'config.json'), 'utf8'));
-  cfg.test_command = opts.testCommand ?? 'true';
-  fs.mkdirSync(path.join(root, 'sgb-orchestrator', 'tasks', USER), { recursive: true });
-  fs.writeFileSync(path.join(root, 'sgb-orchestrator', 'config.json'), `${JSON.stringify(cfg, null, 2)}\n`);
-  fs.writeFileSync(path.join(root, 'sgb-orchestrator', 'tasks', USER, '.gitkeep'), '');
-  fs.writeFileSync(path.join(root, '.gitignore'), '# sgb-orchestrator\nsgb-orchestrator/local/\nsgb-orchestrator/tasks/*/runs/*/raw/\n');
-  fs.writeFileSync(path.join(root, 'CLAUDE.md'), '# Project\n\n## Suggestions\n');
-  git(root, ['add', '-A']);
-  git(root, ['commit', '-q', '-m', 'init']);
-  git(root, ['checkout', '-q', '-b', 'feature']);
+export function tempRepo() {
+  const root = tempDir('shipwise-repo-');
+  spawnSync('git', ['init', '--quiet'], { cwd: root });
   return root;
 }
 
-/** Environment for child processes: the fake claude first on PATH, no SGB_USER override. @param {Record<string, string>} [extra] */
-export function testEnv(extra = {}) {
-  /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH}`, ...extra };
-  delete env.SGB_USER;
-  delete env.SGB_HOME;
-  // a subscription unless a test says otherwise (these decide whether a cost is shown)
-  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX']) if (!(k in extra)) delete env[k];
-  return /** @type {NodeJS.ProcessEnv} */ (env);
+/**
+ * Runs the CLI in a folder.
+ *
+ * @param {string} cwd - Where to run it.
+ * @param {string[]} args - Its arguments.
+ * @param {Record<string, string>} [env] - Extra environment.
+ * @param {string} [input] - What to send on standard input.
+ * @returns {{ status: number | null, out: string }} Its exit status, and stdout and stderr together.
+ */
+export function cli(cwd, args, env = {}, input = '') {
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    cwd,
+    input,
+    encoding: 'utf8',
+    env: { ...process.env, SHIPWISE_ROOT: '', ...env },
+  });
+  return { status: result.status, out: `${result.stdout}${result.stderr}` };
 }
 
 /**
- * Run the CLI in a repo. @param {string} root @param {string[]} args @param {string} [cli]
+ * An agent call a script made.
+ *
+ * @typedef {object} AgentCall
+ * @property {string} prompt - Its prompt.
+ * @property {any} opts - Its options.
  */
-export function sgb(root, args, cli = path.join(PKG, 'engine', 'sgb.js')) {
-  const r = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', env: testEnv() });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
-}
-
-/** Every file under dir (relative path → content), skipping .git and raw/. @param {string} dir */
-export function snapshot(dir) {
-  /** @type {Record<string, string>} */
-  const out = {};
-  /** @param {string} d */
-  const walk = (d) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      if (e.name === '.git' || e.name === 'raw') continue;
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else out[path.relative(dir, p)] = fs.readFileSync(p, 'utf8');
-    }
-  };
-  walk(dir);
-  return out;
-}
-
-/** A task's run folder. @param {string} root @param {number} n */
-export function taskPath(root, n, user = USER) {
-  return path.join(root, 'sgb-orchestrator', 'tasks', user, 'runs', `task-${n}`);
-}
-
-/** The user's tasks.md. @param {string} root */
-export function tasksMd(root, user = USER) {
-  return path.join(root, 'sgb-orchestrator', 'tasks', user, 'tasks.md');
-}
 
 /**
- * A signed-in client for a running dashboard.
- * @param {{ url: string, origin: string }} d
+ * Runs a workflow script the way the Workflow tool does, with stand-in hooks.
+ *
+ * @param {string} code - The script.
+ * @param {unknown} args - Its args.
+ * @param {(prompt: string, opts: any) => unknown} answer - What each agent returns.
+ * @returns {Promise<{ result: any, calls: AgentCall[], phases: string[], logs: string[] }>}
+ *   What it returned (as plain JSON), and the calls it made.
  */
-export async function signIn(d) {
-  const r = await fetch(d.url, { redirect: 'manual' });
-  if (r.status !== 302) throw new Error(`sign-in failed: ${r.status}`);
-  const cookie = /** @type {string} */ (r.headers.get('set-cookie')).split(';')[0];
-  /** @param {string} p @param {any} [body] @returns {Promise<{ status: number, data: any }>} */
-  const call = async (p, body) => {
-    const res = await fetch(`${d.origin}${p}`, body === undefined
-      ? { headers: { cookie } }
-      : { method: 'POST', headers: { cookie, origin: d.origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await res.json();
-    return { status: res.status, data };
-  };
-  return { cookie, get: (/** @type {string} */ p) => call(p), post: (/** @type {string} */ p, /** @type {any} */ b = {}) => call(p, b) };
-}
+export async function runScript(code, args, answer) {
+  /** @type {AgentCall[]} */
+  const calls = [];
+  /** @type {string[]} */
+  const phases = [];
+  /** @type {string[]} */
+  const logs = [];
+  const body = code.replace('export const meta =', 'const meta =');
+  const source = '(async function (agent, parallel, pipeline, phase, log, workflow, args, budget) {\n'
+    + `${body}\n})`;
+  const fn = new vm.Script(source).runInNewContext({});
 
-/** Poll until fn() is truthy. @param {() => Promise<any>} fn @param {number} [ms] @returns {Promise<any>} */
-export async function until(fn, ms = 60000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() > end) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, 100));
-  }
+  /**
+   * The agent hook.
+   *
+   * @param {string} prompt - The prompt.
+   * @param {any} opts - The options.
+   * @returns {Promise<unknown>} The answer.
+   */
+  const agent = async (prompt, opts) => {
+    calls.push({ prompt, opts: JSON.parse(JSON.stringify(opts ?? {})) });
+    return answer(prompt, opts);
+  };
+
+  /**
+   * The parallel hook: failures become null.
+   *
+   * @param {(() => Promise<unknown>)[]} thunks - The tasks.
+   * @returns {Promise<unknown[]>} Their results.
+   */
+  const parallel = (thunks) => Promise.all(thunks.map((thunk) => thunk().catch(() => null)));
+
+  /**
+   * The pipeline hook: each item through every stage.
+   *
+   * @param {unknown[]} items - The items.
+   * @param {...((prev: unknown, item: unknown, index: number) => Promise<unknown>)} stages - The
+   *   stages.
+   * @returns {Promise<unknown[]>} Each item's last result.
+   */
+  const pipeline = (items, ...stages) => Promise.all(items.map(async (item, index) => {
+    let prev = item;
+    for (const stage of stages) prev = await stage(prev, item, index);
+    return prev;
+  }));
+
+  const result = await fn(agent, parallel, pipeline, (/** @type {string} */ title) => phases.push(title),
+    (/** @type {string} */ message) => logs.push(message), null, args, null);
+
+  return { result: JSON.parse(JSON.stringify(result ?? null)), calls, phases, logs };
 }

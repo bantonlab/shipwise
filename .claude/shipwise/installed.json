@@ -1,0 +1,23 @@
+{
+  "about": "Starter skills and workflows shipwise has added. `shipwise init` won't add these again, so deleted ones stay deleted. `init --restore` puts back missing ones; `init --reset <name>` replaces one with the starter copy.",
+  "skills": [
+    "shp-build",
+    "shp-commit",
+    "shp-commit-testing",
+    "shp-plan",
+    "shp-review-architecture",
+    "shp-review-backend",
+    "shp-review-core",
+    "shp-review-data",
+    "shp-review-frontend",
+    "shp-review-infra",
+    "shp-test-review",
+    "shp-test-writing",
+    "shp-ui-review"
+  ],
+  "workflows": [
+    "build",
+    "feature",
+    "review"
+  ]
+}

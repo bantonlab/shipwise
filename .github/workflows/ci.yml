@@ -1,6 +1,4 @@
-# Fast checks only: typecheck, unit/API/end-to-end tests (with a fake claude) and the
-# committed-UI check. The Docker-mode test is slow (it builds the image), so it isn't run here:
-# run it locally with `SGB_DOCKER_TEST=1 node --test test/docker.test.js`.
+# Typecheck and tests.
 name: ci
 
 on:
@@ -27,3 +25,5 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run check
+      # the page ships prebuilt: ui/dist/ must match ui/src/
+      - run: npm run build:ui && git diff --exit-code -- ui/dist

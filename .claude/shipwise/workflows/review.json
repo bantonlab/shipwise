@@ -1,0 +1,110 @@
+{
+  "version": 2,
+  "name": "review",
+  "description": "Review a branch with one fresh reviewer per review skill, keep only findings that survive skeptics, and summarize them. Changes nothing.",
+  "whenToUse": "Reviewing a branch or uncommitted work: /shipwise review base=main <what the work is for>.",
+  "args": [
+    {
+      "name": "base",
+      "description": "the commit to diff against",
+      "default": "main"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "start",
+      "title": "Task",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "reviews",
+      "kind": "parallel",
+      "title": "Review",
+      "x": 0,
+      "y": 150,
+      "brief": "Review the changes since {{args.base}} (`git diff {{args.base}}`, plus untracked files). Don't edit anything.",
+      "agents": [
+        {
+          "label": "review-core",
+          "skill": "shp-review-core",
+          "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
+        },
+        {
+          "label": "review-architecture",
+          "skill": "shp-review-architecture",
+          "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
+        },
+        {
+          "label": "review-frontend",
+          "skill": "shp-review-frontend",
+          "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
+        },
+        {
+          "label": "review-backend",
+          "skill": "shp-review-backend",
+          "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
+        },
+        {
+          "label": "review-infra",
+          "skill": "shp-review-infra",
+          "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
+        },
+        {
+          "label": "test-review",
+          "skill": "shp-test-review",
+          "prompt": "Review the changes against your skill. If they don't touch your skill's area, return no findings."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "findings",
+          "type": "list of objects",
+          "description": "each with rule, severity (MUST or SHOULD), file, line and problem"
+        }
+      ],
+      "verify": {
+        "field": "findings",
+        "votes": 3,
+        "prompt": "A reviewer reported this problem in `git diff {{args.base}}`. Check it against the code and try to refute it."
+      }
+    },
+    {
+      "id": "report",
+      "kind": "agent",
+      "title": "Report",
+      "x": 0,
+      "y": 300,
+      "context": "fresh",
+      "prompt": "Write the review for the person: the confirmed findings below, grouped by severity, each with file:line, the problem and a suggested fix. Don't change any code.\n\n{{reviews.confirmed}}"
+    },
+    {
+      "id": "end",
+      "kind": "end",
+      "title": "Done",
+      "x": 0,
+      "y": 450
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "start",
+      "to": "reviews",
+      "on": "next"
+    },
+    {
+      "id": "e2",
+      "from": "reviews",
+      "to": "report",
+      "on": "next"
+    },
+    {
+      "id": "e3",
+      "from": "report",
+      "to": "end",
+      "on": "next"
+    }
+  ]
+}

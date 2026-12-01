@@ -1,0 +1,341 @@
+{
+  "version": 2,
+  "name": "feature",
+  "description": "For bigger work: a plan you approve, then the planner builds it with the plan in mind, commit and test, parallel reviews checked by skeptics, fixes, UI review, and your review.",
+  "whenToUse": "Features that deserve a plan and a full review: /shipwise feature <task>.",
+  "args": [],
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "start",
+      "title": "Task",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "plan",
+      "kind": "agent",
+      "title": "Plan",
+      "x": 0,
+      "y": 150,
+      "context": "fresh",
+      "skill": "shp-plan",
+      "prompt": "Plan the task. Read the code it touches first, and don't write any code yet.",
+      "outputs": [
+        {
+          "name": "plan",
+          "type": "text",
+          "description": "the plan, as - [ ] items grouped by phase"
+        },
+        {
+          "name": "questions",
+          "type": "list of text",
+          "description": "decisions only a person can make; empty when there are none"
+        }
+      ]
+    },
+    {
+      "id": "approve_plan",
+      "kind": "gate",
+      "title": "Approve the plan",
+      "x": 0,
+      "y": 300,
+      "question": "The plan:\n\n{{plan.plan}}\n\nOpen questions: {{plan.questions}}\n\nApprove it, or say what to change (and answer the questions)."
+    },
+    {
+      "id": "revise_plan",
+      "kind": "agent",
+      "title": "Revise the plan",
+      "x": 360,
+      "y": 300,
+      "context": "continue",
+      "from": "plan",
+      "prompt": "The person asked for changes to your plan:\n\n{{approve_plan.feedback}}\n\nRevise it. Still no code.",
+      "outputs": [
+        {
+          "name": "plan",
+          "type": "text",
+          "description": "the revised plan"
+        },
+        {
+          "name": "questions",
+          "type": "list of text"
+        }
+      ]
+    },
+    {
+      "id": "implement",
+      "kind": "agent",
+      "title": "Implement",
+      "x": 0,
+      "y": 450,
+      "context": "continue",
+      "from": "plan",
+      "skill": "shp-build",
+      "prompt": "The plan is approved. Implement it, following CLAUDE.md and the repo's skills. The person's notes, if any: {{approve_plan.feedback}}\n\nDon't commit; the next step does.",
+      "outputs": [
+        {
+          "name": "decisions",
+          "type": "list of text",
+          "description": "calls a person might make differently"
+        },
+        {
+          "name": "check_by_hand",
+          "type": "list of text",
+          "description": "what a person should try to see it works"
+        }
+      ]
+    },
+    {
+      "id": "commit",
+      "kind": "agent",
+      "title": "Commit and test",
+      "x": 0,
+      "y": 600,
+      "context": "handoff",
+      "skill": "shp-commit-testing",
+      "brief": "The uncommitted changes implement the task. What the implementer said:\n{{implement.summary}}",
+      "prompt": "Run the checks, add the tests the change needs, fix failures, then commit.",
+      "outputs": [
+        {
+          "name": "commit",
+          "type": "text",
+          "description": "the commit's hash and subject, or empty when nothing was committed"
+        },
+        {
+          "name": "open",
+          "type": "list of text",
+          "description": "what still fails or wasn't verified"
+        }
+      ]
+    },
+    {
+      "id": "reviews",
+      "kind": "parallel",
+      "title": "Review",
+      "x": 0,
+      "y": 750,
+      "brief": "Review the commit just made: {{commit.commit}} (`git show HEAD`). You didn't write it: judge it from the code alone, and don't edit anything.",
+      "agents": [
+        {
+          "label": "review-core",
+          "skill": "shp-review-core",
+          "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
+        },
+        {
+          "label": "review-architecture",
+          "skill": "shp-review-architecture",
+          "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
+        },
+        {
+          "label": "review-frontend",
+          "skill": "shp-review-frontend",
+          "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
+        },
+        {
+          "label": "review-backend",
+          "skill": "shp-review-backend",
+          "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
+        },
+        {
+          "label": "test-review",
+          "skill": "shp-test-review",
+          "prompt": "Review the change against your skill. If it doesn't touch your skill's area, return no findings."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "findings",
+          "type": "list of objects",
+          "description": "each with rule, severity (MUST or SHOULD), file, line and problem"
+        }
+      ],
+      "verify": {
+        "field": "findings",
+        "votes": 3,
+        "prompt": "A reviewer reported this problem in the latest commit (`git show HEAD`). Check it against the code and try to refute it: is it wrong, already handled, or not worth changing?"
+      }
+    },
+    {
+      "id": "fix",
+      "kind": "agent",
+      "title": "Fix findings",
+      "x": 360,
+      "y": 750,
+      "context": "continue",
+      "from": "implement",
+      "prompt": "Reviewers found these problems in your commit, and skeptics confirmed them:\n\n{{reviews.confirmed}}\n\nFix their root causes. Don't commit; the next step does."
+    },
+    {
+      "id": "ui_review",
+      "kind": "agent",
+      "title": "UI review",
+      "x": 0,
+      "y": 900,
+      "context": "handoff",
+      "skill": "shp-ui-review",
+      "brief": "Look at the commit just made: {{commit.commit}}\n\nWhat the implementer said:\n{{implement.summary}}",
+      "prompt": "Review the UI this change touches, as the person using it would, and fix what's clearly wrong. Leave your fixes uncommitted so the person reviewing sees them. If no UI changed, say so and stop.",
+      "outputs": [
+        {
+          "name": "looked_at",
+          "type": "text",
+          "description": "the screens and how: running, or code only; or that no UI changed"
+        },
+        {
+          "name": "fixed",
+          "type": "list of text",
+          "description": "what you fixed, left uncommitted"
+        },
+        {
+          "name": "for_you",
+          "type": "list of text",
+          "description": "judgment calls and problems left for the person, each with where to look"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "kind": "gate",
+      "title": "Your review",
+      "x": 0,
+      "y": 1050,
+      "question": "Try the change and review it: commit {{commit.commit}}, plus any UI fixes left uncommitted.\n\nCalls you might make differently: {{implement.decisions}}\nTry by hand: {{implement.check_by_hand}}\nFrom the UI review: {{ui_review.for_you}}\n\nApprove, or say what to change."
+    },
+    {
+      "id": "feedback",
+      "kind": "agent",
+      "title": "Apply feedback",
+      "x": 360,
+      "y": 1050,
+      "context": "continue",
+      "from": "implement",
+      "prompt": "The person reviewed your work and asked for changes:\n\n{{review.feedback}}\n\nApply them, following CLAUDE.md and the repo's skills. Don't commit; the next step does."
+    },
+    {
+      "id": "recommit",
+      "kind": "agent",
+      "title": "Commit and test again",
+      "x": 0,
+      "y": 1200,
+      "context": "handoff",
+      "skill": "shp-commit-testing",
+      "brief": "The person approved the work. Fixes from the UI review may be uncommitted: {{ui_review.fixed}}",
+      "prompt": "Run the checks and commit whatever is uncommitted. If nothing is, say so.",
+      "outputs": [
+        {
+          "name": "commit",
+          "type": "text",
+          "description": "the commit's hash and subject, or empty when nothing was committed"
+        },
+        {
+          "name": "open",
+          "type": "list of text",
+          "description": "what still fails or wasn't verified"
+        }
+      ]
+    },
+    {
+      "id": "end",
+      "kind": "end",
+      "title": "Done",
+      "x": 0,
+      "y": 1350
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "start",
+      "to": "plan",
+      "on": "next"
+    },
+    {
+      "id": "e2",
+      "from": "plan",
+      "to": "approve_plan",
+      "on": "next"
+    },
+    {
+      "id": "e3",
+      "from": "approve_plan",
+      "to": "implement",
+      "on": "approved"
+    },
+    {
+      "id": "e4",
+      "from": "approve_plan",
+      "to": "revise_plan",
+      "on": "changes",
+      "max": 3
+    },
+    {
+      "id": "e5",
+      "from": "revise_plan",
+      "to": "approve_plan",
+      "on": "next"
+    },
+    {
+      "id": "e6",
+      "from": "implement",
+      "to": "commit",
+      "on": "next"
+    },
+    {
+      "id": "e7",
+      "from": "commit",
+      "to": "reviews",
+      "on": "next"
+    },
+    {
+      "id": "e8",
+      "from": "reviews",
+      "to": "ui_review",
+      "on": "pass"
+    },
+    {
+      "id": "e9",
+      "from": "reviews",
+      "to": "fix",
+      "on": "fail",
+      "max": 2
+    },
+    {
+      "id": "e10",
+      "from": "fix",
+      "to": "commit",
+      "on": "next"
+    },
+    {
+      "id": "e11",
+      "from": "ui_review",
+      "to": "review",
+      "on": "next"
+    },
+    {
+      "id": "e12",
+      "from": "review",
+      "to": "recommit",
+      "on": "approved"
+    },
+    {
+      "id": "e13",
+      "from": "review",
+      "to": "feedback",
+      "on": "changes",
+      "max": 3
+    },
+    {
+      "id": "e14",
+      "from": "feedback",
+      "to": "commit",
+      "on": "next"
+    },
+    {
+      "id": "e15",
+      "from": "recommit",
+      "to": "end",
+      "on": "next"
+    }
+  ]
+}

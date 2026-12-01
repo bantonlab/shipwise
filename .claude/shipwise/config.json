@@ -1,0 +1,9 @@
+{
+  "tasks": {
+    "dir": "docs/tasks",
+    "commit": true,
+    "keep": 3,
+    "archiveSize": 20
+  },
+  "retro": true
+}

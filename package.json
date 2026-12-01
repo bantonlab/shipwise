@@ -1,50 +1,50 @@
 {
-  "name": "sgb-orchestrator",
-  "version": "0.1.0",
-  "description": "Runs the tasks in your repo's task list through workflows of Claude Code steps (skills, commands, fresh-context reviews, parallel steps and human gates) that you edit in a local dashboard.",
+  "name": "shipwise",
+  "version": "0.3.0",
+  "description": "A visual designer for Claude Code workflows, kept in the repo they're for, with starter skills, default workflows, and a /shipwise command that runs one on a task.",
   "type": "module",
   "bin": {
-    "sgb": "engine/sgb.js"
+    "shipwise": "bin/shipwise.js"
   },
   "files": [
-    "engine",
-    "setup",
+    "bin",
+    "lib",
+    "ui/dist",
     "templates",
-    "dashboard/server.js",
-    "dashboard/dist",
     "LICENSE"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
+    "dev": "node scripts/dev.js",
+    "build:ui": "vite build --config ui/vite.config.js",
     "test": "node --test test/*.test.js",
-    "build:ui": "vite build --config dashboard/ui/vite.config.js",
-    "check:ui": "node scripts/check-dist.js",
-    "dev:ui": "vite --config dashboard/ui/vite.config.js",
-    "typecheck": "tsc -p jsconfig.json",
-    "check": "npm run typecheck && npm test && npm run check:ui",
-    "build:ui:docker": "docker build --target ui-dist --output dashboard/dist .",
-    "build:image": "docker build -t sgb-orchestrator:dev ."
+    "typecheck": "tsc -p jsconfig.json && tsc -p ui/jsconfig.json",
+    "jsdoc": "node scripts/check-jsdoc.js",
+    "check": "npm run typecheck && npm run jsdoc && npm test"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bantonlab/sgb-orchestrator.git"
+    "url": "git+https://github.com/bantonlab/shipwise.git"
   },
-  "sgb": {
-    "source": "github:bantonlab/sgb-orchestrator"
+  "shipwise": {
+    "source": "github:bantonlab/shipwise"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "5.3.0",
+    "@tailwindcss/vite": "4.3.5",
     "@types/node": "22.20.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
-    "@xyflow/react": "12.12.1",
+    "@xyflow/react": "12.10.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.78.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-markdown": "10.1.0",
-    "remark-gfm": "4.0.1",
+    "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "8.3.8"
   }

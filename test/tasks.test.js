@@ -80,7 +80,7 @@ test('a task list keeps everything around its tasks as it was', () => {
   assert.equal(formatTasks(list), text);
 });
 
-test('init adds the settings, the README and your own tasks.md, and keeps them after', () => {
+test('init adds the settings, the README and your own tasks.md, and keeps them after; a teammate\'s list starts empty', () => {
   const root = setUp();
   assert.deepEqual(JSON.parse(read(root, '.claude/shipwise/config.json')).tasks,
     { dir: 'tasks', commit: true, keep: 3, archiveSize: 20 });
@@ -90,7 +90,7 @@ test('init adds the settings, the README and your own tasks.md, and keeps them a
   fs.writeFileSync(path.join(root, MINE), '# Mine\n');
   cli(root, ['init'], { SHIPWISE_USER: 'Grace Hopper' });
   assert.equal(read(root, MINE), '# Mine\n');
-  assert.match(read(root, 'tasks/grace-hopper/tasks.md'), /## Task: Sample/);
+  assert.doesNotMatch(read(root, 'tasks/grace-hopper/tasks.md'), /^## Task/m);
 });
 
 test('a repo with its own tasks/ folder gets shp-tasks/ instead', () => {

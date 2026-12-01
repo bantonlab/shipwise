@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { pinnedCli } from '../lib/cli.js';
+import { pinCli, specId } from '../lib/cli.js';
 import { CLI, PKG, cli, tempDir, tempRepo } from './helpers.js';
 
 test('init installs the commands, starter skills and default workflows, and keeps the repo\'s own', () => {
@@ -36,7 +36,7 @@ test('init installs the commands, starter skills and default workflows, and keep
   assert.equal(cli(root, ['check']).status, 0);
 });
 
-test('/shipwise calls the CLI pinned to the version that set the repo up', () => {
+test('/shipwise calls a copy of the CLI on this machine, pinned to the version that set the repo up', () => {
   const sha = 'a'.repeat(40);
   /**
    * A fake npx copy of shipwise, resolved from a spec.
@@ -47,17 +47,38 @@ test('/shipwise calls the CLI pinned to the version that set the repo up', () =>
   const npxCopy = (resolved) => {
     const top = tempDir();
     const pkg = path.join(top, 'node_modules', 'shipwise');
-    fs.mkdirSync(pkg, { recursive: true });
+    fs.mkdirSync(path.join(pkg, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(pkg, 'node_modules'));
+    fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ version: '0.3.0', files: ['bin'] }));
+    fs.writeFileSync(path.join(pkg, 'bin', 'shipwise.js'), '// cli');
     fs.writeFileSync(path.join(top, 'package-lock.json'),
       JSON.stringify({ packages: { 'node_modules/shipwise': { resolved } } }));
     return pkg;
   };
 
-  assert.equal(pinnedCli(npxCopy(`git+ssh://git@github.com/bantonlab/shipwise.git#${sha}`), '0.3.0'),
-    `npx -y github:bantonlab/shipwise#${sha}`);
-  assert.equal(pinnedCli(npxCopy('https://registry.npmjs.org/shipwise/-/shipwise-0.4.0.tgz'), '0.4.0'),
-    'npx -y shipwise@0.4.0');
-  assert.equal(pinnedCli(npxCopy('file:../shipwise-0.3.0.tgz'), '0.3.0'), 'npx -y github:bantonlab/shipwise');
+  // from GitHub: copied to ~/.claude/shipwise/<commit>, with only package.json and its files
+  const home = tempDir();
+  const fromGithub = pinCli(npxCopy(`git+ssh://git@github.com/bantonlab/shipwise.git#${sha}`), '0.3.0', home);
+  const copy = path.join(home, '.claude', 'shipwise', sha);
+  assert.deepEqual(fromGithub, {
+    command: `node "$HOME/.claude/shipwise/${sha}/bin/shipwise.js"`,
+    spec: `github:bantonlab/shipwise#${sha}`,
+    added: true,
+  });
+  assert.deepEqual(fs.readdirSync(copy).sort(), ['bin', 'package.json']);
+  assert.equal(fs.readFileSync(path.join(copy, 'bin', 'shipwise.js'), 'utf8'), '// cli');
+  assert.deepEqual(fs.readdirSync(path.dirname(copy)), [sha], 'no temporary folder left behind');
+
+  // again, or from the copy itself: the same command, and nothing copied
+  const again = pinCli(npxCopy(`git+ssh://git@github.com/bantonlab/shipwise.git#${sha}`), '0.3.0', home);
+  assert.equal(again.added, false);
+  assert.deepEqual(pinCli(copy, '0.3.0', home), { ...fromGithub, added: false });
+
+  const fromNpm = pinCli(npxCopy('https://registry.npmjs.org/shipwise/-/shipwise-0.4.0.tgz'), '0.4.0', home);
+  assert.equal(fromNpm.command, 'node "$HOME/.claude/shipwise/0.4.0/bin/shipwise.js"');
+  assert.equal(fromNpm.spec, '0.4.0');
+  assert.equal(pinCli(npxCopy('file:../shipwise-0.3.0.tgz'), '0.3.0', home).command,
+    'npx -y github:bantonlab/shipwise', 'no stable id, so no copy');
 
   // run from this checkout, setup pins the checkout itself, in every command file that names the CLI
   const root = tempRepo();
@@ -67,6 +88,104 @@ test('/shipwise calls the CLI pinned to the version that set the repo up', () =>
     assert.doesNotMatch(text, /\{\{SHIPWISE_CLI\}\}/, file);
     assert.ok(text.includes(`node ${path.join(PKG, 'bin', 'shipwise.js')}`), file);
   }
+});
+
+test('a repo stays on the shipwise it records until upgrade, and a missing version is installed', () => {
+  const [a, b] = ['a'.repeat(40), 'b'.repeat(40)];
+  const home = tempDir();
+  /**
+   * Runs a copy of this checkout as npx would run it at commit `a`, the latest.
+   *
+   * @param {string} cwd - Where to run it.
+   * @param {string[]} args - Its arguments.
+   * @returns {{ status: number | null, out: string, err: string }} How it went.
+   */
+  const latest = (cwd, args) => {
+    const top = tempDir();
+    const pkg = path.join(top, 'node_modules', 'shipwise');
+    for (const file of ['package.json', 'bin', 'lib', 'templates']) {
+      fs.cpSync(path.join(PKG, file), path.join(pkg, file), { recursive: true });
+    }
+    fs.writeFileSync(path.join(top, 'package-lock.json'), JSON.stringify({
+      packages: { 'node_modules/shipwise': { resolved: `git+ssh://git@github.com/bantonlab/shipwise.git#${a}` } },
+    }));
+    const result = spawnSync(process.execPath, [path.join(pkg, 'bin', 'shipwise.js'), ...args], {
+      cwd, encoding: 'utf8', env: { ...process.env, HOME: home, SHIPWISE_ROOT: '', NO_COLOR: '1' },
+    });
+    return { status: result.status, out: result.stdout, err: result.stderr };
+  };
+  /**
+   * The version the repo records.
+   *
+   * @param {string} root - The repo.
+   * @returns {string} The spec.
+   */
+  const recorded = (root) => {
+    return JSON.parse(fs.readFileSync(path.join(root, '.claude', 'shipwise', 'installed.json'), 'utf8')).shipwise;
+  };
+
+  // set up by the latest: it records itself, and /shipwise runs its copy in the home folder
+  const root = tempRepo();
+  assert.equal(latest(root, ['init']).status, 0);
+  assert.equal(recorded(root), `github:bantonlab/shipwise#${a}`);
+  assert.ok(fs.readFileSync(path.join(root, '.claude', 'skills', 'shipwise', 'SKILL.md'), 'utf8')
+    .includes(`node "$HOME/.claude/shipwise/${a}/bin/shipwise.js"`));
+
+  // a repo on an older version: the latest hands every command to it, and changes nothing
+  const older = path.join(home, '.claude', 'shipwise', b);
+  fs.mkdirSync(path.join(older, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(older, 'package.json'), '{}');
+  fs.writeFileSync(path.join(older, 'bin', 'shipwise.js'), 'console.log(`ran b: ${process.argv.slice(2).join(" ")}`)');
+  const installed = path.join(root, '.claude', 'shipwise', 'installed.json');
+  fs.writeFileSync(installed, fs.readFileSync(installed, 'utf8').replace(a, b));
+  const before = fs.readFileSync(installed, 'utf8');
+  assert.equal(latest(root, ['list']).out, 'ran b: list\n');
+  const init = latest(root, ['init', '--restore']);
+  assert.equal(init.out, 'ran b: init --restore\n');
+  assert.match(init.err, /this repo uses shipwise bbbbbbb\. .*upgrade.* \(aaaaaaa\)/, 'a note, for the editor and init');
+  assert.equal(latest(root, ['install']).out.trim(), 'shipwise bbbbbbb is installed in ~/.claude/shipwise/' + b + '.');
+  assert.equal(fs.readFileSync(installed, 'utf8'), before);
+
+  // upgrade runs in the latest and moves the repo to it
+  const upgrade = latest(root, ['upgrade']);
+  assert.equal(upgrade.status, 0, upgrade.err);
+  assert.match(upgrade.out, /Version\s+this repo uses shipwise aaaaaaa/);
+  assert.equal(recorded(root), `github:bantonlab/shipwise#${a}`);
+
+  // a checkout never hands off, so it can be tried on any repo
+  fs.writeFileSync(installed, fs.readFileSync(installed, 'utf8').replace(a, b));
+  assert.match(cli(root, ['list']).out, /^build$/m);
+
+  assert.equal(specId('github:bantonlab/shipwise#main'), null, 'only a commit pins a version');
+  assert.equal(specId('0.4.0'), '0.4.0');
+});
+
+test('a teammate gets an empty task list, is pointed to someone else\'s task, and a checkout warns', () => {
+  const root = tempRepo();
+  const alice = { SHIPWISE_USER: 'alice' };
+  const bob = { SHIPWISE_USER: 'bob' };
+  const first = cli(root, ['init'], alice);
+  assert.ok(fs.existsSync(path.join(root, 'tasks', 'alice', 'tasks.md')), 'the sample for whoever sets it up');
+  assert.match(first.out, /Note: this is a shipwise checkout.*\n.*only exists on this machine/);
+  assert.doesNotMatch(cli(root, ['init'], alice).out, /Note:/, 'only when it writes the commands');
+
+  const second = cli(root, ['init'], bob);
+  assert.match(second.out, /Tasks\s+your task list\s+tasks\/bob\/tasks\.md/);
+  assert.equal(fs.readFileSync(path.join(root, 'tasks', 'bob', 'tasks.md'), 'utf8'),
+    '# Tasks\n\n<!-- Newest first. Add "## Task: title" at the top, then run /shipwise build in Claude Code. -->\n',
+    'an empty list for a teammate: the sample is for whoever sets the repo up');
+  fs.rmSync(path.join(root, 'tasks', 'bob'), { recursive: true });
+
+  cli(root, ['tasks'], alice); // numbers alice's sample task: Task 1
+  const theirs = cli(root, ['start', 'build', '--task', '1'], bob);
+  assert.equal(theirs.status, 1);
+  assert.match(theirs.out, /no Task 1 in tasks\/bob\/tasks\.md or its archive\. Task 1 in tasks\/alice\/tasks\.md is someone else's; .*`tasks\/alice\/tasks\.md task 1`/);
+  assert.match(cli(root, ['start', 'build', '--task', '9'], bob).out, /no Task 9 in tasks\/bob\/tasks\.md or its archive$/m);
+
+  assert.ok(fs.existsSync(path.join(root, 'tasks', 'bob', 'tasks.md')), 'a first /shipwise starts the list too');
+  const own = cli(root, ['start', 'build', '--task', 'Add a footer'], bob);
+  assert.equal(own.status, 0, own.out);
+  assert.match(fs.readFileSync(path.join(root, 'tasks', 'bob', 'tasks.md'), 'utf8'), /## Task 1: Add a footer/);
 });
 
 test('init never re-adds what the repo deleted, until asked to restore or reset it', () => {

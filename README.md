@@ -71,14 +71,26 @@ It needs Node 20 or later and git.
 | `.claude/skills/shp-<name>/` | Starter skills, prefixed so they don't clash with yours: `shp-build`, `shp-plan`, `shp-commit-testing`, `shp-ui-review`, `shp-review-*`, `shp-test-writing`, `shp-commit` |
 | `.claude/shipwise/workflows/` | Default workflows: `build`, `feature`, `review` |
 | `.claude/shipwise/config.json` | Settings for tasks and the retro |
-| `.claude/shipwise/installed.json` | What shipwise has added, so a starter skill or workflow you delete stays deleted |
-| `tasks/<you>/tasks.md` | Your task list, with a sample task (`shp-tasks/` if the repo has a `tasks/` of its own) |
+| `.claude/shipwise/installed.json` | The shipwise version the repo uses, and what shipwise has added, so a starter skill or workflow you delete stays deleted |
+| `tasks/<you>/tasks.md` | Your task list, with a sample task (`shp-tasks/` if the repo has a `tasks/` of its own). A teammate's starts empty, on their first run |
 | `.gitignore` | A line for `/.claude/shipwise/runs/` (and in `.dockerignore`, if the repo has one) |
+| `~/.claude/shipwise/<version>/` | Outside the repo, in your home folder: that version of shipwise, which `/shipwise` runs, so a run never goes to the network. Never committed |
 
 It's safe to run again. Skills and workflows your repo already has are kept, and a starter
-skill or workflow you delete stays deleted (`init --restore` puts it back). Each run updates
-only shipwise's own commands, so `/shipwise` stays in step with the version you run.
+skill or workflow you delete stays deleted (`init --restore` puts it back).
 `npx github:bantonlab/shipwise init` does the setup alone, without opening the editor.
+
+### Versions
+
+The repo records the shipwise version it uses, and stays on it. `npx github:bantonlab/shipwise`
+always fetches the latest, but in a repo that records an older version it hands every command
+to that version, so the editor and `/shipwise` match the repo. Each version is installed once
+per machine, in `~/.claude/shipwise/`, so repos on different versions sit side by side.
+
+- **A teammate's first `/shipwise`** installs the repo's version if it isn't on their machine
+  (`npx github:bantonlab/shipwise install`). Nothing in the repo changes.
+- **`npx github:bantonlab/shipwise upgrade`** moves the repo to the latest: its version, the
+  `/shipwise` commands, and new starter skills and workflows. Commit what it changes.
 
 ## Run a workflow on a task
 
@@ -208,6 +220,8 @@ work. Run them as `npx github:bantonlab/shipwise <command>`.
 | (none) | Set the repo up the first time, then open the editor (`--port n`, `--no-open`) |
 | `init` | Set the repo up without opening the editor. `--restore` puts back deleted starter skills and workflows; `--reset <name>` replaces one with the starter copy |
 | `ui` | Open the editor without setting anything up |
+| `upgrade` | Move the repo to the latest shipwise (see [Versions](#versions)) |
+| `install` | Install the repo's shipwise version on this machine; changes nothing in the repo |
 | `list` / `check [name]` | List the workflows / check them (exits 1 on errors) |
 | `tasks` | List your tasks (✓ finished) |
 | `skills` / `import <ref>` | List skills and installed packs / copy skills into the repo |

@@ -1,6 +1,6 @@
 # Tasks
 
-<!-- Newest first. Add "## Task: title" at the top, then run /shipwise build in Claude Code. -->
+<!-- Newest first. Add "## Task: title" at the top, then ask Claude Code to "run build on it". -->
 
 ## Task: Sample: add a footer with the app version
 

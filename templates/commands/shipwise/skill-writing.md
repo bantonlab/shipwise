@@ -23,7 +23,7 @@ getting it wrong.
    report and in what shape, so skills don't repeat it.
 7. **Leave out shared facts.** Deployment topology and environments go in CLAUDE.md,
    which every session loads.
-8. **Edit the repo's copy.** Skills in `.claude/skills/` are the repo's own, imported ones
+8. **Edit the repo's copy.** Skills in `.agents/skills/` are the repo's own, imported ones
    included (`shipwise import` copies them there), so tailor them in place.
 9. **Write the description for choosing, not marketing.** Describe what the skill reviews
    and when it applies. Workflow steps name their skill directly, but people (and Claude

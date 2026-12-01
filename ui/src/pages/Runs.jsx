@@ -79,7 +79,7 @@ export function Runs({ id, dark, navigate }) {
           ))}
           {data && !data.runs.length && (
             <p className="px-3 py-2 text-[12.5px] leading-relaxed text-muted">
-              No runs yet. In Claude Code, run <code className="font-mono text-foreground">/shipwise build &lt;task&gt;</code>.
+              No runs yet. In Claude Code, ask to <code className="font-mono text-foreground">run build on &lt;task&gt;</code>.
             </p>
           )}
           {Boolean(data?.workflowRuns.length) && (
@@ -110,7 +110,7 @@ export function Runs({ id, dark, navigate }) {
         {scriptRun && <ScriptRunView run={scriptRun} />}
         {data && !data.runs.length && !scriptRun && (
           <Empty icon={<PlayCircle size={20} />} title="Runs show up here">
-            Start one in Claude Code with <code className="font-mono text-foreground">/shipwise &lt;workflow&gt; &lt;task&gt;</code>.
+            Start one by asking Claude Code to <code className="font-mono text-foreground">run &lt;workflow&gt; on &lt;task&gt;</code>.
             You follow it here, step by step; reviews happen in the chat.
           </Empty>
         )}
@@ -253,7 +253,7 @@ function RunView({ id, dark }) {
           </div>
           {['running', 'waiting', 'stuck'].includes(run.status) && (
             <p className="text-[12px] leading-relaxed text-subtle">
-              Claude Code drives this run. To pick it up in another session, run <code className="font-mono text-muted">/shipwise {run.id}</code>.
+              Claude Code drives this run. To pick it up in another session, ask to <code className="font-mono text-muted">continue run {run.id}</code>.
             </p>
           )}
         </Section>

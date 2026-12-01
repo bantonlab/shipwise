@@ -15,15 +15,21 @@ checked by `tsc` in strict mode, Node built-ins only at runtime). Follow both.
 
 ## Rules
 
-- **`templates/` is what users get; `.claude/` is this repo's own install.** Change the
-  `/shipwise` conductor in `templates/` (`SKILL.md`, `commands/`), never in
-  `.claude/skills/shipwise*/`, which `init` overwrites. A lesson for every user's starter
-  skills goes in `templates/skills/`; one for this repo in `.claude/skills/`.
+- **`templates/` is what users get; `.agents/`, `.shipwise/` and `.claude/` are this repo's
+  own install.** Change the shipwise skills in `templates/` (`SKILL.md`, `commands/`), never
+  in the installed `shipwise*/` skill folders, which `upgrade` overwrites. A lesson for every
+  user's starter skills goes in `templates/skills/`; one for this repo in its own skills.
 - **Try CLI changes in a scratch repo** (`git init` in a temp folder, then
   `node <this checkout>/bin/shipwise.js …`), never on another real repo.
 - **Users install one way: `npx github:bantonlab/shipwise`** (later `npx shipwise`). Don't add
   other install paths or modes without asking; fewer options is the point.
 - **Stop only processes you started**, by PID.
+- **Users are on Linux, macOS and Windows, with any agent.** What `init` writes and what the
+  skills tell an agent to run must work on all three, in bash and in PowerShell: build paths
+  with `path`, and in skills prefer `node -e` and `git` over Unix tools (`date`, `sed`, `cat`).
+  Symlinks are a bonus, never needed: `init` links skills into `.claude/skills/` on Linux and
+  macOS only, and Git for Windows checks links out as plain files unless `core.symlinks` is
+  on, so every skill must also be reachable by the path the instruction-file section gives.
 
 ## Call these out for a person's look
 
@@ -31,9 +37,9 @@ Any change to these gets named in your summary, and reviewers check it closely:
 
 - **The local server's security** (`lib/ui.js`): 127.0.0.1 only, the Host and Origin checks,
   the token and session cookie, the CSP, and which files it may write.
-- **The conductor prompt** (`templates/SKILL.md`, `templates/commands/shipwise/*.md`): every
-  user's `/shipwise` follows it word for word.
-- **The run engine's order** (`lib/engine.js`): which node runs next, edge limits, and the done
-  and stuck states.
+- **The conductor skill** (`templates/SKILL.md`, `templates/commands/shipwise/*.md`): every
+  user's workflow runs follow it word for word. It holds the run order: which node runs next,
+  each agent's prompt, edge limits, and the done and stuck states. Its `run-record.md` is also
+  what the editor reads (`lib/records.js`).
 - **What `init` writes** (`bin/shipwise.js`): files it adds or overwrites in other people's
-  repos, `.gitignore`, and the task folder.
+  repos, their CLAUDE.md section (`templates/CLAUDE.md`), `.gitignore`, and the task folder.

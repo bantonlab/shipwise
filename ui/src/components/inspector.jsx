@@ -223,10 +223,13 @@ function OutputsEditor({ outputs, types, onChange }) {
 function ModelOptions({ node, catalog, set }) {
   return (
     <div className="grid grid-cols-2 gap-3">
-      <Field label="Model">
+      <Field label="Model" hint={catalog.models.length ? undefined : 'The repo lists none yet: "models" in .shipwise/config.json.'}>
         <Select value={node.model ?? ''} onChange={(e) => set({ model: e.target.value || undefined })}>
           <option value="">Session's</option>
           {catalog.models.map((/** @type {string} */ m) => <option key={m} value={m}>{m}</option>)}
+          {node.model && !catalog.models.includes(node.model) && (
+            <option value={node.model}>{node.model} (not in the repo's models)</option>
+          )}
         </Select>
       </Field>
       <Field label="Effort">
@@ -301,7 +304,7 @@ export function NodeInspector({ flow, node, update, remove, skills, catalog, pro
       {node.kind === 'start' && (
         <Section title="Start">
           <p className="text-[13px] leading-relaxed text-muted">
-            A run starts here with the task from <code className="font-mono text-foreground">/shipwise {flow.name} &lt;task&gt;</code>.
+            A run starts here with its task: <code className="font-mono text-foreground">run {flow.name} on &lt;task&gt;</code>.
             Every node can use it as <code className="font-mono text-accent">{'{{task}}'}</code>.
           </p>
         </Section>
@@ -608,13 +611,13 @@ export function FlowSettings({ flow, update, onDelete, problems }) {
         </div>
       )}
       <Section title="About">
-        <Field label="Name" hint={`Run it with /shipwise ${flow.name} <task>.`}>
+        <Field label="Name" hint={`Ask Claude Code to "run ${flow.name} on <task>".`}>
           <Input value={flow.name} disabled className="font-mono text-[12px]" />
         </Field>
         <Field label="Description">
           <Textarea value={flow.description ?? ''} className="min-h-16" onChange={(e) => update((f) => { f.description = e.target.value; })} />
         </Field>
-        <Field label="When to use it" hint="Optional. /shipwise shows it when listing workflows.">
+        <Field label="When to use it" hint="Optional. Claude reads it to pick this workflow, and shows it when listing them.">
           <Input value={flow.whenToUse ?? ''} onChange={(e) => update((f) => { if (e.target.value) f.whenToUse = e.target.value; else delete f.whenToUse; })} />
         </Field>
       </Section>
@@ -623,7 +626,7 @@ export function FlowSettings({ flow, update, onDelete, problems }) {
         aside={<Button size="sm" variant="ghost" onClick={() => update((f) => { f.args = [...(f.args ?? []), { name: `arg${args.length + 1}` }]; })}><Plus size={13} /> Add</Button>}
       >
         <p className="text-[12.5px] text-muted">
-          Besides the task: <code className="font-mono text-foreground">/shipwise {flow.name} key=value … &lt;task&gt;</code>, used as <code className="font-mono text-accent">{'{{args.key}}'}</code>.
+          Besides the task: <code className="font-mono text-foreground">run {flow.name} key=value … on &lt;task&gt;</code>, used as <code className="font-mono text-accent">{'{{args.key}}'}</code>.
         </p>
         {args.map((/** @type {any} */ arg, /** @type {number} */ index) => (
           <div key={index} className="flex gap-2">

@@ -102,7 +102,7 @@ function details(node, byId) {
     case 'gate':
       return <p className="line-clamp-2 text-[12px] leading-snug text-muted">{withChips(firstLine(node.question)) || 'No question yet'}</p>;
     case 'start':
-      return <p className="text-[12px] text-muted">The task from /shipwise</p>;
+      return <p className="text-[12px] text-muted">The task the run is given</p>;
     default:
       return null;
   }

@@ -2,7 +2,7 @@
   "version": 2,
   "name": "review",
   "description": "Review a branch with one fresh reviewer per review skill, keep only findings that survive skeptics, and summarize them. Changes nothing.",
-  "whenToUse": "Reviewing a branch or uncommitted work: /shipwise review base=main <what the work is for>.",
+  "whenToUse": "Reviewing a branch or uncommitted work. Takes base=<branch> to compare against.",
   "args": [
     {
       "name": "base",

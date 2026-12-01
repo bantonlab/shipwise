@@ -32,8 +32,8 @@ const config = tempDir();
 const configBefore = process.env.CLAUDE_CONFIG_DIR;
 
 before(async () => {
-  fs.mkdirSync(path.join(root, '.claude', 'skills', 'build'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.claude', 'skills', 'build', 'SKILL.md'), '---\ndescription: Build it\n---\n');
+  fs.mkdirSync(path.join(root, '.agents', 'skills', 'build'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.agents', 'skills', 'build', 'SKILL.md'), '---\ndescription: Build it\n---\n');
   fs.mkdirSync(path.join(config, 'skills', 'tidy'), { recursive: true });
   fs.writeFileSync(path.join(config, 'skills', 'tidy', 'SKILL.md'), '---\ndescription: Tidy it\n---\n');
   process.env.CLAUDE_CONFIG_DIR = config;
@@ -108,7 +108,7 @@ test('a workflow is checked, saved as a draft even with errors, listed and delet
   assert.deepEqual(check.data.check, { errors: [], warnings: [] });
 
   assert.equal((await call('flows/one', { flow: FLOW })).status, 200);
-  assert.ok(fs.existsSync(path.join(root, '.claude', 'shipwise', 'workflows', 'one.json')));
+  assert.ok(fs.existsSync(path.join(root, '.shipwise', 'workflows', 'one.json')));
   assert.deepEqual((await call('flows')).data.flows.map((/** @type {any} */ f) => f.name), ['one']);
   assert.deepEqual((await call('flows/one')).data.flow.nodes.length, 3);
 
@@ -119,12 +119,12 @@ test('a workflow is checked, saved as a draft even with errors, listed and delet
 
   assert.equal((await call('flows/..%2Fx', { flow: FLOW })).status, 400);
   assert.equal((await call('flows/one/delete', {})).status, 200);
-  assert.ok(!fs.existsSync(path.join(root, '.claude', 'shipwise', 'workflows', 'one.json')));
+  assert.ok(!fs.existsSync(path.join(root, '.shipwise', 'workflows', 'one.json')));
 });
 
 test('the catalog, runs and sessions answer even with nothing to show', async () => {
   const catalog = (await call('catalog')).data;
-  assert.ok(catalog.models.includes('opus'));
+  assert.deepEqual(catalog.models, [], 'no models until the repo lists them');
   assert.ok(catalog.outputTypes.includes('text'));
   assert.deepEqual((await call('runs')).data, { runs: [], workflowRuns: [] });
   assert.deepEqual((await call('sessions')).data, { sessions: [] });

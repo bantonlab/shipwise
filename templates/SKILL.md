@@ -1,93 +1,169 @@
 ---
 name: shipwise
-description: Run one of this repo's shipwise workflows (.claude/shipwise/workflows/*.json) on a task, conducting it node by node, or continue a run. Use when the user types /shipwise.
-argument-hint: "[workflow] [key=value ...] [task]"
-disable-model-invocation: true
+description: Run one of this repo's shipwise workflows (.shipwise/workflows/*.json) on a task, or continue, show or stop a run. Use when someone asks for a workflow in any words ("run build on task 5", "use the review workflow on this branch", "continue the last run", "what workflows are there?").
 ---
 
 # Conduct a shipwise workflow
 
-Request: $ARGUMENTS
+A shipwise workflow is a graph drawn in the shipwise editor: nodes that do work, joined by
+edges that say where to go next. You conduct a run. You do each node's work the way this file
+says, keep the run's record on disk, and follow the graph exactly: which node is next, the
+prompt each agent gets, which agent to continue and when a loop has used up its tries are all
+decided by the rules below, never by what seems best. Someone asking for a workflow is their
+request to run it, so you may start agents for it.
 
-A shipwise workflow is a graph, drawn in the shipwise canvas. You conduct a run: you do each
-node's work, and the shipwise CLI decides everything else. It decides which node is next, the
-exact prompt, which agent to continue, and when a loop has used up its tries. The user typing
-this command is their request to run it, so you may start agents and run workflow scripts for
-it.
-
-`<cli>` below means `{{SHIPWISE_CLI}}`: shipwise's CLI, the version this repo uses, installed
-on this machine, so it never needs the network. Every action the CLI prints includes a `next`
-field holding the exact command for reporting back; use it.
-
-If `<cli>` or a `next` command fails because its file doesn't exist, that version isn't on
-this machine yet (a teammate set the repo up, or the copy was deleted). Run
-`npx -y github:bantonlab/shipwise install` once: it installs the version this repo records and
-changes nothing in the repo. Then run the failed command again and carry on. If the install
-fails too (offline, say), stop and tell the person: shipwise couldn't be installed, so the run
-is paused where it was, and `/shipwise <run>` picks it up once it can be.
+Read `run-record.md` next to this file before you start or continue a run: it's the record's
+format, and the shipwise editor shows runs from it.
 
 ## Start
 
-The syntax is `/shipwise <workflow> [key=value ...] [task]`. For example:
-`/shipwise build add a dark mode toggle`, `/shipwise build 4`, `/shipwise build`, or
-`/shipwise review base=main the billing page`.
-
-- **No arguments:** run `<cli> list` and show the workflows, one line each, with the syntax.
-  Then stop.
-- **`/shipwise status`, or a run id:** run `<cli> status [run]` and continue that run from its
-  action.
-- **Otherwise:**
-  - The first word is the workflow.
-  - Leading `key=value` words are args.
-  - The rest is the **task**, the seed every node works from. Usually the repo keeps a task
-    list (`tasks/<you>/tasks.md`), and the CLI handles it:
-    - A task number (`4`, `task 4`, `#4`) runs that task from the person's own list. Pass
-      it as given.
-    - Nothing runs their newest unfinished task. Pass nothing on standard input.
-    - Anything else is added to their list as a new task, and run. Expand it first: if it
-      names a file or a task elsewhere (`docs/tasks/0-tasks.md task 8`), read it and pass its
-      full text, with the path at the top; if it refers to this conversation, write out what it
-      means. Put a short title on the first line.
-  - Pass the task on standard input:
-    ```
-    <cli> start <workflow> [--arg key=value ...] <<'SHIPWISE_TASK'
-    <the task>
-    SHIPWISE_TASK
-    ```
-  - Say in one line what you started.
+1. **Which workflow.** The workflows are `.shipwise/workflows/<name>.json`. Match the
+   name the person gave, or their description of it against each workflow's `description`
+   and `whenToUse`. When it's unclear, or they asked what there is, list them (name, then
+   `description`, one line each) and ask. A request to continue, show or stop a run goes to
+   [Continue a run](#continue-a-run).
+2. **Read the workflow file** and check it: exactly one `start` node, at least one `end` node,
+   and every edge's `from` and `to` naming a node. If it's broken, say what's wrong and stop;
+   the person fixes it in the editor (`npx github:bantonlab/shipwise`).
+3. **Args.** The workflow's `args` are what it takes besides the task, given as `key=value`
+   (`base=main`). Use each one's `default` when it isn't given.
+4. **The task**, the seed every node works from. Read `.shipwise/config.json`. Unless
+   `tasks` is `false` there, every run is a task in the person's own list, as
+   [Tasks](#tasks) says. Number the list's unnumbered tasks first, so "task 1" can mean one
+   that was just written as `## Task: <title>`:
+   - A task number ("task 5", "5", "#5") is that task in their list or its archive. If it isn't
+     there, look in the other people's folders; if one has it, say whose it is and ask
+     whether to take it on (then add its text to their own list as a new task).
+   - No task means their newest unfinished task (no `Result:` line).
+   - Anything else is a new task: add it to the top of their list and number it. Expand it
+     first: if it names a file or a task elsewhere, read it and use its full text, with the
+     path at the top; if it refers to this conversation, write out what it means. Put a short
+     title on the heading.
+   With tasks off, the task is what they said, expanded the same way.
+5. **Open the record.** Make the run's id: the UTC time as `YYYYMMDD-HHMMSS`, the workflow's
+   name and 4 random hex characters (`20261201-151200-build-3fa9`). Write
+   `.shipwise/runs/<id>/run.json` as `run-record.md` says. Then go from the start node
+   along its `next` edge, and say in one line what you started.
 
 ## The loop
 
-Each CLI call prints JSON: `{ run, status, action }`. Do the action, report the result with
-its `next` command, and repeat until the action is `done`, `stopped` or `stuck`.
+At each node: add a step to the record (status `running`), do the node's work, record its
+output and outcome, pick the edge, and move on. Save the record after each of those changes,
+not at the end. Between nodes, tell the person in one line which node finished, how, and
+what's next.
 
-- **`agent`:**
-  - With `mode` "fresh": start a new agent with the Agent tool. Use `description` = the
-    action's `title` and `prompt` = the action's `prompt`, exactly as given. If `model` is set,
-    pass it too.
-  - With `mode` "continue": send `prompt` to `agentId` with SendMessage.
-  - Wait for the agent's final reply. Then report it with `--agent-id <its id>`, passing its
-    reply verbatim on stdin between the `SHIPWISE_REPLY` markers.
-  - Never do the node's work yourself, and never edit the prompt.
-- **`workflow`:** call the Workflow tool with `scriptPath`. Report its result as JSON on stdin.
-- **`command`:** run `run` with Bash. Report `--exit-code` and the last 50 lines of output on
-  stdin.
-- **`gate`:**
-  - Show the person the `title`, the `recap` and the `question`. Ask with AskUserQuestion if
-    it's available (options "Approve" and "Request changes"), or in the chat.
-  - Report `--outcome approved`, or `--outcome changes --feedback "<their words>"`.
-  - Wait for their real answer. Never answer a gate yourself.
-- **`stuck`:** show `message` and ask the person where to go, offering `options`. Then run
-  `<cli> goto <run> <node>`, or `<cli> stop <run>`.
-- **`done` or `stopped`:** finish (below).
+### Placeholders
 
-Between steps, give the person one short line: which node finished and how, and which node is
-next.
+Prompts, briefs and questions can hold placeholders. Replace each before you use the text:
+
+- `{{task}}`: the task. `{{args.<name>}}`: an arg.
+- `{{<node>.<field>}}`: that field of the node's latest output, such as `{{commit.commit}}`.
+  `{{<node>}}`: its whole output.
+- A list of text becomes one `- item` line each, on new lines; an empty list becomes `none`;
+  anything else that isn't text is written as JSON. A placeholder with no value yet becomes
+  `(<node>.<field>: not available yet)`.
+
+### Agent nodes
+
+Start a new agent with the Agent tool, or continue one with SendMessage, as the node's
+`context` says. Give it the prompt below, word for word, and a `description` that is the
+node's title. Pass the node's `model` when it sets one. Wait for its final reply. Never do
+the node's work yourself and never shorten or reword the prompt. (Without a way to start a
+separate agent, do the step yourself as a clearly separate pass that follows the prompt.)
+
+- **`fresh`, or `handoff`:** a new agent. Its prompt is these parts, separated by blank lines:
+  1. `You're one step of the "<workflow>" workflow, run by shipwise in this repo. Other agents did the steps before you; you start fresh.`
+  2. `## The task`, a blank line, then the task.
+  3. For `handoff` with a `brief`: `## Handed over from earlier steps`, a blank line, then
+     the brief, filled.
+  4. `## This step: <the node's title>`
+  5. The skills line (below), when the node has skills.
+  6. The node's `prompt`, filled.
+  7. The reply format (below).
+- **`continue`:** the agent that last did the node named in `from` (its id is in the
+  record's `agents`). Send it: `Next step of the "<workflow>" workflow: <title>.`, then the
+  skills line, the prompt and the reply format. If that node never ran, start a fresh agent
+  instead, with this line after the task:
+  `(This step was meant to continue the agent from "<from>", which didn't run, so you start fresh.)`
+- **The skills line.** A node's `skills` (or older `skill`) are names. For each: when
+  `.agents/skills/<name>/SKILL.md` exists, `Read .agents/skills/<name>/SKILL.md first and follow it.`;
+  otherwise (an installed skill, `pack:name`), `Load the <name> skill with the Skill tool first and follow it.`
+  With more than one, write
+  `Before you start, take in each of these skills and follow them all; where they disagree, the earlier one wins:`
+  and then one `- ` line per skill, without the words "first and follow it".
+- **The reply format.**
+  ````
+  ## Your reply
+
+  End your reply with one JSON object in a ```json fenced block, with:
+  - "summary": what you did and found, in a few lines
+  ````
+  then, when the node `decides`, `- "passed": true or false. <the decides question>`, and
+  one `- "<name>" (<type>): <description>` line per field in its `outputs` (type `text` when
+  it doesn't say).
+- **Its output** is the last ```json block of the reply, parsed. If it has no `summary`,
+  the summary is the reply's text before that block; with no block at all, the output is
+  `{ "summary": <the whole reply> }`. Record the agent's id in the step and in `agents`.
+- **Outcome:** with `decides`, `pass` when `passed` is `true` and `fail` otherwise; without
+  it, `next`.
+
+### Parallel nodes
+
+Start every agent in the node's `agents` at once (in one message, so they run together).
+Each gets, separated by blank lines:
+`You're one of several agents working at once in the "<workflow>" workflow, run by shipwise in this repo.`,
+`## The task` and the task (then, when the node has a `brief`, `## Handed over from earlier steps`
+and the brief, filled), its skills line, its `prompt` filled, and the reply format with the
+node's `outputs`. Pass the node's `model` to each.
+
+With `verify` (`{ field, votes, prompt }`): collect every item of every agent's `field` list.
+For each item, start `votes` skeptic agents at once, each with the verify prompt (filled),
+then `## The task` and the task, then `## The finding` and the item as JSON, then:
+`Try to refute it. End with a json block: { "refuted": true or false, "reason": "..." }. Set refuted to true if it doesn't hold up, and when you aren't sure.`
+An item is confirmed when more than half its skeptics don't refute it.
+
+The output is `{ "results": [each agent's output], "confirmed": [the confirmed items] }`
+(no `confirmed` without `verify`), plus a `summary` line of how many findings held up.
+**Outcome:** with `verify`, `pass` when nothing is confirmed and `fail` otherwise; without it,
+`next`.
+
+### Command nodes
+
+Run its `run` with Bash. The output is `{ "exitCode": <code>, "output": <the last 50 lines> }`.
+**Outcome:** `pass` on exit 0, otherwise `fail`.
+
+### Gates
+
+Set the run's status to `waiting`. Show the person the node's title, a recap (one line per
+finished step: `- <title> (<outcome>): <first line of its summary>`), and its `question`,
+filled. Ask with AskUserQuestion when you have it (options "Approve" and "Request changes"),
+or in the chat. Wait for their real answer; never answer a gate yourself.
+The output is `{ "approved": true or false, "feedback": "<what they said>" }`.
+**Outcome:** `approved`, or `changes`.
+
+### Which edge
+
+From the node's edges, take the one whose `on` is the outcome; if none, the one whose `on` is
+`next`. Then:
+
+- **No edge:** after a gate answered `changes`, the run is `stopped`
+  (`Changes were asked for at "<title>", and the workflow has no changes edge, so it stopped.`).
+  Otherwise it's `stuck` (`"<title>" ended with <outcome>, and no edge leaves it for that.`).
+- **Count it** in the record's `taken`. When the edge has a `max` and this would be take
+  number `max + 1`, the run is `stuck`:
+  `"<from>" → "<to>" (<on>) has run its <max> tries. Pick where to go: retry "<to>" anyway, go somewhere else, or stop.`
+- **An `end` node** finishes the run: status `done`, message `Finished at "<title>".`
+- After **200 steps**, the run is `stuck`: `The run has taken 200 steps, so it stopped to check with you.`
+
+When a run is `stuck`, show the message and ask the person where to go: any node's id, or
+stop. To go to a node, mark the running step done with outcome `skipped` if there is one,
+set the status back to `running`, and carry on from that node. To stop, set the status to
+`stopped` with the message `Stopped by the person running it.`
 
 ## Lessons as you go
 
 The run ends with a retro that sharpens the repo's skills, so note lessons when they appear:
-append one line each to `.claude/shipwise/runs/<run>/lessons.md`, as
+append one line each to `.shipwise/runs/<id>/lessons.md`, as
 `- <source>: <what happened> → <the change you'd propose>`. Sources:
 
 - **The person at a review:** each change they ask for (a defect that reached them), and any
@@ -100,20 +176,54 @@ Don't edit skills during the run; the retro proposes them all in one list.
 
 ## Finish
 
-When the `done` action has a `retro`, follow that file first: it turns the run's lessons into
-proposed edits to the repo's skills, tests and CLAUDE.md, with one approval from the person.
+When the run is `done`:
 
-When the `done` action names a `task`, write its result, with the action's `next`
-command: what was done and why in a sentence or two on the first line, then at most three
-lines, each a decision a later task needs to know. The CLI writes it under the task, archives
-older finished tasks, and commits the task list, with the retro's edits passed as
-`--also <path>` (unless the repo turned commits off). Don't write the task file yourself.
+1. **The retro,** unless `retro` is `false` in `.shipwise/config.json`: follow
+   `retro.md` next to this file. It turns the run's lessons into proposed edits to the repo's
+   skills, tests and CLAUDE.md, with one approval from the person.
+2. **The task's result,** when the run has a task in a list: write it under the task, as
+   [Tasks](#tasks) says. Its first line says what was done and why in a sentence or two; then
+   at most three lines, each a decision a later task needs to know. Then archive, and commit
+   (below).
+3. **Summarize** in a few lines: what changed and what was committed (hashes), decisions the
+   person might make differently, what's left for them to check, and anything that failed or
+   wasn't verified.
 
-Then summarize in a few lines:
-- what changed and what was committed (hashes)
-- decisions the person might make differently
-- what's left for them to check
-- anything that failed or wasn't verified
+The run stays on disk in `.shipwise/runs/<id>/`, and the editor shows it on its graph.
 
-The run's record is in `.claude/shipwise/runs/<run>/run.json`. The shipwise UI
-(`npx github:bantonlab/shipwise`) shows the run on its graph.
+## Tasks
+
+With tasks on, each person has `<dir>/<name>/tasks.md`, where `<dir>` is `tasks.dir` in the
+config (`tasks` when it doesn't say) and `<name>` is `SHIPWISE_USER`, else their git
+`user.name`, lowercased, with each run of characters other than `a-z 0-9 . _ -` turned into
+`-` and leading or trailing `-` and `.` dropped (`username` when nothing's left). Make the file
+when it's missing, starting with `# Tasks`.
+
+- **Format.** Newest first. Each task is a `## Task <n>: <title>` heading and everything
+  under it, up to the next task. Keep everything before the first task as it is.
+- **Numbering.** A `## Task: <title>` heading isn't numbered yet. Number unnumbered tasks
+  oldest first (from the bottom up), after the highest number in their tasks.md and archive.
+- **A result** goes right under the heading: a blank line, `Result: <first line>`, the other
+  lines, a blank line, then the task's own text. It replaces an earlier `Result:` line and the
+  lines after it up to a blank line. A task with a `Result:` line is finished.
+- **Archive.** Past the newest `tasks.keep` tasks (3 by default), finished ones move to the
+  top of `archive/<n>-archive.md` next to tasks.md, newest first, oldest of them moved first.
+  Start a new file (`<n+1>`) when one holds `tasks.archiveSize` tasks (20 by default); a new
+  file starts with `# Tasks archive <n>`, a blank line, and
+  `Finished tasks from ../tasks.md, newest first.`. Unfinished tasks stay in tasks.md.
+- **Commit**, unless `tasks.commit` is `false`: commit only their task folder, the task
+  folder's `README.md`, and the files the retro changed, with
+  `git commit -m "<the task's heading without ##>" -m "Result: <the result's first line>" -- <those paths>`,
+  never anything else that's staged.
+
+## Continue a run
+
+The runs are `.shipwise/runs/<id>/run.json`, newest id last.
+
+- **Continue** ("continue the last run", a run id): read the record and the workflow it names.
+  If it's `waiting` at a gate, ask the gate again. If it's `stuck`, ask where to go. If its
+  last step is `running`, that step's work may be lost: do the node again (for a `continue`
+  agent, its agent may still have the context). A `done` or `stopped` run can't continue.
+- **Show** ("where's my run?"): the workflow, the task's title, the status, the node it's at
+  and the last few steps, from the record.
+- **Stop:** set it to `stopped` with the message `Stopped by the person running it.`

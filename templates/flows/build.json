@@ -2,7 +2,7 @@
   "version": 2,
   "name": "build",
   "description": "Implement a task, commit and test it, review its UI, then hand it to you. Changes you ask for go back to the same implementer, who still has the context.",
-  "whenToUse": "Simple features and fixes: /shipwise build <task>.",
+  "whenToUse": "Simple features and fixes.",
   "args": [],
   "nodes": [
     {
@@ -46,7 +46,7 @@
       "skills": [
         "shp-commit-testing"
       ],
-      "brief": "The uncommitted changes implement the task. What the implementer said:\n{{implement.summary}}",
+      "brief": "The uncommitted changes implement the task. What the implementer said:\n{{implement.summary}}\n\nAfter a review, also (\"not available yet\" on the first pass):\n- the person asked for: {{review.feedback}}\n- the implementer then said: {{feedback.summary}}",
       "prompt": "Run the checks, add the tests the change needs, fix failures, then commit.",
       "outputs": [
         {
@@ -71,7 +71,7 @@
       "skills": [
         "shp-ui-review"
       ],
-      "brief": "Look at the commit just made: {{commit.commit}}\n\nWhat the implementer said:\n{{implement.summary}}",
+      "brief": "Look at the commit just made: {{commit.commit}}\n\nWhat the implementer said:\n{{implement.summary}}\n\nAfter a review, also (\"not available yet\" on the first pass):\n- the person asked for: {{review.feedback}}\n- the implementer then said: {{feedback.summary}}",
       "prompt": "Review the UI this change touches, as the person using it would, and fix what's clearly wrong. Leave your fixes uncommitted so the person reviewing sees them. If no UI changed, say so and stop.",
       "outputs": [
         {

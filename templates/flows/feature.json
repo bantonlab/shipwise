@@ -2,7 +2,7 @@
   "version": 2,
   "name": "feature",
   "description": "For bigger work: a plan you approve, then the planner builds it with the plan in mind, commit and test, parallel reviews checked by skeptics, fixes, UI review, and your review.",
-  "whenToUse": "Features that deserve a plan and a full review: /shipwise feature <task>.",
+  "whenToUse": "Features that deserve a plan and a full review.",
   "args": [],
   "nodes": [
     {
@@ -100,7 +100,7 @@
       "skills": [
         "shp-commit-testing"
       ],
-      "brief": "The uncommitted changes implement the task. What the implementer said:\n{{implement.summary}}",
+      "brief": "The uncommitted changes implement the task. What the implementer said:\n{{implement.summary}}\n\nAfter a review, also (\"not available yet\" when there wasn't one):\n- fixes for the code review's findings: {{fix.summary}}\n- the person asked for: {{review.feedback}}\n- the implementer then said: {{feedback.summary}}",
       "prompt": "Run the checks, add the tests the change needs, fix failures, then commit.",
       "outputs": [
         {
@@ -199,7 +199,7 @@
       "skills": [
         "shp-ui-review"
       ],
-      "brief": "Look at the commit just made: {{commit.commit}}\n\nWhat the implementer said:\n{{implement.summary}}",
+      "brief": "Look at the commit just made: {{commit.commit}}\n\nWhat the implementer said:\n{{implement.summary}}\n\nAfter a review, also (\"not available yet\" when there wasn't one):\n- fixes for the code review's findings: {{fix.summary}}\n- the person asked for: {{review.feedback}}\n- the implementer then said: {{feedback.summary}}",
       "prompt": "Review the UI this change touches, as the person using it would, and fix what's clearly wrong. Leave your fixes uncommitted so the person reviewing sees them. If no UI changed, say so and stop.",
       "outputs": [
         {

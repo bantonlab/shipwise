@@ -3,30 +3,29 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { pinCli, specId } from '../lib/cli.js';
 import { CLI, PKG, cli, tempDir, tempRepo } from './helpers.js';
 
 test('init installs the commands, starter skills and default workflows, and keeps the repo\'s own', () => {
   const root = tempRepo();
   // the repo's own build skill, and its own tailored copy of a starter skill
   for (const name of ['build', 'shp-build']) {
-    fs.mkdirSync(path.join(root, '.claude', 'skills', name), { recursive: true });
-    fs.writeFileSync(path.join(root, '.claude', 'skills', name, 'SKILL.md'), 'mine');
+    fs.mkdirSync(path.join(root, '.agents', 'skills', name), { recursive: true });
+    fs.writeFileSync(path.join(root, '.agents', 'skills', name, 'SKILL.md'), 'mine');
   }
 
   const first = cli(root, ['init']);
   assert.equal(first.status, 0, first.out);
-  for (const file of ['shipwise/SKILL.md', 'shipwise/skill-writing.md', 'shipwise-setup/SKILL.md',
+  for (const file of ['shipwise/SKILL.md', 'shipwise/run-record.md', 'shipwise-workflows/SKILL.md', 'shipwise/skill-writing.md', 'shipwise-setup/SKILL.md',
     'shp-commit-testing/SKILL.md', 'shp-ui-review/SKILL.md', 'shp-plan/SKILL.md']) {
-    assert.ok(fs.existsSync(path.join(root, '.claude', 'skills', file)), file);
+    assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', file)), file);
   }
   for (const name of ['build', 'shp-build']) {
-    assert.equal(fs.readFileSync(path.join(root, '.claude', 'skills', name, 'SKILL.md'), 'utf8'), 'mine', name);
+    assert.equal(fs.readFileSync(path.join(root, '.agents', 'skills', name, 'SKILL.md'), 'utf8'), 'mine', name);
   }
   for (const name of ['build', 'feature', 'review']) {
-    assert.ok(fs.existsSync(path.join(root, '.claude', 'shipwise', 'workflows', `${name}.json`)), name);
+    assert.ok(fs.existsSync(path.join(root, '.shipwise', 'workflows', `${name}.json`)), name);
   }
-  assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\/\.claude\/shipwise\/runs\/$/m);
+  assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\/\.shipwise\/runs\/$/m);
 
   const second = cli(root, ['init']);
   assert.match(second.out, /already set up here; nothing changed/, 'a second init adds nothing');
@@ -36,162 +35,134 @@ test('init installs the commands, starter skills and default workflows, and keep
   assert.equal(cli(root, ['check']).status, 0);
 });
 
-test('/shipwise calls a copy of the CLI on this machine, pinned to the version that set the repo up', () => {
-  const sha = 'a'.repeat(40);
-  /**
-   * A fake npx copy of shipwise, resolved from a spec.
-   *
-   * @param {string} resolved - What npx's lockfile says it came from.
-   * @returns {string} The package folder.
-   */
-  const npxCopy = (resolved) => {
-    const top = tempDir();
-    const pkg = path.join(top, 'node_modules', 'shipwise');
-    fs.mkdirSync(path.join(pkg, 'bin'), { recursive: true });
-    fs.mkdirSync(path.join(pkg, 'node_modules'));
-    fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ version: '0.3.0', files: ['bin'] }));
-    fs.writeFileSync(path.join(pkg, 'bin', 'shipwise.js'), '// cli');
-    fs.writeFileSync(path.join(top, 'package-lock.json'),
-      JSON.stringify({ packages: { 'node_modules/shipwise': { resolved } } }));
-    return pkg;
-  };
+test('a teammate gets an empty task list; whoever sets the repo up gets the sample', () => {
+  const root = tempRepo();
+  cli(root, ['init'], { SHIPWISE_USER: 'alice' });
+  assert.match(fs.readFileSync(path.join(root, 'tasks', 'alice', 'tasks.md'), 'utf8'), /^## Task: Sample/m);
 
-  // from GitHub: copied to ~/.claude/shipwise/<commit>, with only package.json and its files
-  const home = tempDir();
-  const fromGithub = pinCli(npxCopy(`git+ssh://git@github.com/bantonlab/shipwise.git#${sha}`), '0.3.0', home);
-  const copy = path.join(home, '.claude', 'shipwise', sha);
-  assert.deepEqual(fromGithub, {
-    command: `node "$HOME/.claude/shipwise/${sha}/bin/shipwise.js"`,
-    spec: `github:bantonlab/shipwise#${sha}`,
-    added: true,
-  });
-  assert.deepEqual(fs.readdirSync(copy).sort(), ['bin', 'package.json']);
-  assert.equal(fs.readFileSync(path.join(copy, 'bin', 'shipwise.js'), 'utf8'), '// cli');
-  assert.deepEqual(fs.readdirSync(path.dirname(copy)), [sha], 'no temporary folder left behind');
+  const bob = cli(root, ['init'], { SHIPWISE_USER: 'Bob Smith' });
+  assert.match(bob.out, /Tasks\s+your task list\s+tasks\/bob-smith\/tasks\.md/);
+  const list = fs.readFileSync(path.join(root, 'tasks', 'bob-smith', 'tasks.md'), 'utf8');
+  assert.match(list, /^# Tasks\n/);
+  assert.doesNotMatch(list, /^## Task/m, 'the sample is for whoever sets the repo up');
+});
 
-  // again, or from the copy itself: the same command, and nothing copied
-  const again = pinCli(npxCopy(`git+ssh://git@github.com/bantonlab/shipwise.git#${sha}`), '0.3.0', home);
-  assert.equal(again.added, false);
-  assert.deepEqual(pinCli(copy, '0.3.0', home), { ...fromGithub, added: false });
+test('the repo\'s CLAUDE.md gets a shipwise section once, and upgrade replaces only that section', () => {
+  const root = tempRepo();
+  const file = path.join(root, 'CLAUDE.md');
+  fs.writeFileSync(file, '# My app\n\nUse pnpm.\n');
+  cli(root, ['init']);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.match(text, /^# My app\n\nUse pnpm\.\n\n<!-- shipwise: start -->\n## Skills and workflows \(shipwise\)/);
+  assert.match(text, /follow\n?\s*`\.agents\/skills\/shipwise\/SKILL\.md`/);
+  assert.match(text, /This repo's skills are in `\.agents\/skills\/<name>\/SKILL\.md`/);
+  assert.match(text, /`tasks\/<name>\/tasks\.md`/);
+  assert.match(text, /<!-- shipwise: end -->\n$/);
 
-  const fromNpm = pinCli(npxCopy('https://registry.npmjs.org/shipwise/-/shipwise-0.4.0.tgz'), '0.4.0', home);
-  assert.equal(fromNpm.command, 'node "$HOME/.claude/shipwise/0.4.0/bin/shipwise.js"');
-  assert.equal(fromNpm.spec, '0.4.0');
-  assert.equal(pinCli(npxCopy('file:../shipwise-0.3.0.tgz'), '0.3.0', home).command,
-    'npx -y github:bantonlab/shipwise', 'no stable id, so no copy');
+  // the repo edits its section; init leaves it, upgrade puts it back, around the repo's own text
+  fs.writeFileSync(file, text.replace('Anything else', 'Edited. Anything else') + '\nMore of mine.\n');
+  cli(root, ['init']);
+  assert.match(fs.readFileSync(file, 'utf8'), /Edited\./);
+  assert.match(cli(root, ['upgrade']).out, /CLAUDE\.md\s+updated/);
+  const upgraded = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(upgraded, /Edited\./);
+  assert.match(upgraded, /^# My app\n[\s\S]*<!-- shipwise: end -->\n\nMore of mine\.\n$/);
+  assert.equal(upgraded.match(/shipwise: start/g)?.length, 1);
 
-  // run from this checkout, setup pins the checkout itself, in every command file that names the CLI
+  // a repo without a CLAUDE.md gets one
+  const plain = tempRepo();
+  cli(plain, ['init']);
+  assert.match(fs.readFileSync(path.join(plain, 'CLAUDE.md'), 'utf8'), /^<!-- shipwise: start -->/);
+});
+
+test('init points the instruction file the agent names at shipwise, or each one the repo has', () => {
+  const named = tempRepo();
+  fs.writeFileSync(path.join(named, 'CLAUDE.md'), '# Mine\n');
+  const out = cli(named, ['init', '--instructions', 'AGENTS.md']).out;
+  assert.match(out, /AGENTS\.md\s+when to use the shipwise skills/);
+  assert.match(fs.readFileSync(path.join(named, 'AGENTS.md'), 'utf8'), /\.agents\/skills\/shipwise-workflows\/SKILL\.md/);
+  assert.equal(fs.readFileSync(path.join(named, 'CLAUDE.md'), 'utf8'), '# Mine\n', 'only the file named');
+
+  const both = tempRepo();
+  fs.writeFileSync(path.join(both, 'CLAUDE.md'), '# A\n');
+  fs.writeFileSync(path.join(both, 'AGENTS.md'), '# B\n');
+  cli(both, ['init']);
+  for (const file of ['CLAUDE.md', 'AGENTS.md']) {
+    assert.match(fs.readFileSync(path.join(both, file), 'utf8'), /<!-- shipwise: start -->/, file);
+  }
+
+  assert.match(cli(tempRepo(), ['init', '--instructions', '../x.md']).out, /--instructions takes a Markdown file in the repo/);
+});
+
+test('with a CLAUDE.md, each skill is linked into .claude/skills/ for Claude Code; the repo\'s own stay', () => {
+  if (process.platform === 'win32') return;
+  const root = tempRepo();
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), '# Mine\n');
+  fs.mkdirSync(path.join(root, '.claude', 'skills', 'shp-build'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.claude', 'skills', 'shp-build', 'SKILL.md'), 'theirs');
+
+  assert.match(cli(root, ['init']).out, /Claude Code\s+\d+ skills linked/);
+  const link = path.join(root, '.claude', 'skills', 'shipwise');
+  assert.equal(fs.readlinkSync(link), '../../.agents/skills/shipwise', 'relative, so it works in every clone');
+  assert.match(fs.readFileSync(path.join(link, 'SKILL.md'), 'utf8'), /^---\nname: shipwise\n/);
+  assert.equal(fs.readFileSync(path.join(root, '.claude', 'skills', 'shp-build', 'SKILL.md'), 'utf8'), 'theirs');
+  assert.doesNotMatch(cli(root, ['init']).out, /linked/, 'once');
+
+  // a skill imported later is linked too
+  const pack = tempDir();
+  fs.mkdirSync(path.join(pack, 'audit'));
+  fs.writeFileSync(path.join(pack, 'audit', 'SKILL.md'), '---\nname: audit\ndescription: d\n---\n');
+  assert.match(cli(root, ['import', pack]).out, /Linked into \.claude\/skills\/ for Claude Code: audit/);
+
+  const agentsOnly = tempRepo();
+  cli(agentsOnly, ['init', '--instructions', 'AGENTS.md']);
+  assert.ok(!fs.existsSync(path.join(agentsOnly, '.claude')), 'no Claude Code, no .claude/');
+});
+
+test('only upgrade replaces shipwise\'s own skills; init says when they differ', () => {
   const root = tempRepo();
   cli(root, ['init']);
-  for (const file of ['shipwise/SKILL.md', 'shipwise/retro.md', 'shipwise-setup/SKILL.md']) {
-    const text = fs.readFileSync(path.join(root, '.claude', 'skills', file), 'utf8');
-    assert.doesNotMatch(text, /\{\{SHIPWISE_CLI\}\}/, file);
-    assert.ok(text.includes(`node ${path.join(PKG, 'bin', 'shipwise.js')}`), file);
-  }
+  const skill = path.join(root, '.agents', 'skills', 'shipwise', 'SKILL.md');
+  fs.writeFileSync(skill, 'older');
+
+  const init = cli(root, ['init']);
+  assert.match(init.out, /shipwise here differs from v[\d.]+\. `npx github:bantonlab\/shipwise upgrade` replaces them/);
+  assert.equal(fs.readFileSync(skill, 'utf8'), 'older');
+
+  assert.match(cli(root, ['upgrade']).out, /Skills\s+shipwise updated/);
+  assert.equal(fs.readFileSync(skill, 'utf8'), fs.readFileSync(path.join(PKG, 'templates', 'SKILL.md'), 'utf8'));
+  assert.match(cli(root, ['init']).out, /nothing changed/);
 });
 
-test('a repo stays on the shipwise it records until upgrade, and a missing version is installed', () => {
-  const [a, b] = ['a'.repeat(40), 'b'.repeat(40)];
-  const home = tempDir();
-  /**
-   * Runs a copy of this checkout as npx would run it at commit `a`, the latest.
-   *
-   * @param {string} cwd - Where to run it.
-   * @param {string[]} args - Its arguments.
-   * @returns {{ status: number | null, out: string, err: string }} How it went.
-   */
-  const latest = (cwd, args) => {
-    const top = tempDir();
-    const pkg = path.join(top, 'node_modules', 'shipwise');
-    for (const file of ['package.json', 'bin', 'lib', 'templates']) {
-      fs.cpSync(path.join(PKG, file), path.join(pkg, file), { recursive: true });
-    }
-    fs.writeFileSync(path.join(top, 'package-lock.json'), JSON.stringify({
-      packages: { 'node_modules/shipwise': { resolved: `git+ssh://git@github.com/bantonlab/shipwise.git#${a}` } },
-    }));
-    const result = spawnSync(process.execPath, [path.join(pkg, 'bin', 'shipwise.js'), ...args], {
-      cwd, encoding: 'utf8', env: { ...process.env, HOME: home, SHIPWISE_ROOT: '', NO_COLOR: '1' },
-    });
-    return { status: result.status, out: result.stdout, err: result.stderr };
-  };
-  /**
-   * The version the repo records.
-   *
-   * @param {string} root - The repo.
-   * @returns {string} The spec.
-   */
-  const recorded = (root) => {
-    return JSON.parse(fs.readFileSync(path.join(root, '.claude', 'shipwise', 'installed.json'), 'utf8')).shipwise;
-  };
+test('tasks off: no task folder and no task line in CLAUDE.md; commit off: the folder is gitignored', () => {
+  const off = tempRepo();
+  fs.mkdirSync(path.join(off, '.shipwise'), { recursive: true });
+  fs.writeFileSync(path.join(off, '.shipwise', 'config.json'), '{"tasks": false, "retro": false}');
+  assert.equal(cli(off, ['init']).status, 0);
+  assert.ok(!fs.existsSync(path.join(off, 'tasks')));
+  assert.doesNotMatch(fs.readFileSync(path.join(off, 'CLAUDE.md'), 'utf8'), /tasks\.md/);
 
-  // set up by the latest: it records itself, and /shipwise runs its copy in the home folder
-  const root = tempRepo();
-  assert.equal(latest(root, ['init']).status, 0);
-  assert.equal(recorded(root), `github:bantonlab/shipwise#${a}`);
-  assert.ok(fs.readFileSync(path.join(root, '.claude', 'skills', 'shipwise', 'SKILL.md'), 'utf8')
-    .includes(`node "$HOME/.claude/shipwise/${a}/bin/shipwise.js"`));
-
-  // a repo on an older version: the latest hands every command to it, and changes nothing
-  const older = path.join(home, '.claude', 'shipwise', b);
-  fs.mkdirSync(path.join(older, 'bin'), { recursive: true });
-  fs.writeFileSync(path.join(older, 'package.json'), '{}');
-  fs.writeFileSync(path.join(older, 'bin', 'shipwise.js'), 'console.log(`ran b: ${process.argv.slice(2).join(" ")}`)');
-  const installed = path.join(root, '.claude', 'shipwise', 'installed.json');
-  fs.writeFileSync(installed, fs.readFileSync(installed, 'utf8').replace(a, b));
-  const before = fs.readFileSync(installed, 'utf8');
-  assert.equal(latest(root, ['list']).out, 'ran b: list\n');
-  const init = latest(root, ['init', '--restore']);
-  assert.equal(init.out, 'ran b: init --restore\n');
-  assert.match(init.err, /this repo uses shipwise bbbbbbb\. .*upgrade.* \(aaaaaaa\)/, 'a note, for the editor and init');
-  assert.equal(latest(root, ['install']).out.trim(), 'shipwise bbbbbbb is installed in ~/.claude/shipwise/' + b + '.');
-  assert.equal(fs.readFileSync(installed, 'utf8'), before);
-
-  // upgrade runs in the latest and moves the repo to it
-  const upgrade = latest(root, ['upgrade']);
-  assert.equal(upgrade.status, 0, upgrade.err);
-  assert.match(upgrade.out, /Version\s+this repo uses shipwise aaaaaaa/);
-  assert.equal(recorded(root), `github:bantonlab/shipwise#${a}`);
-
-  // a checkout never hands off, so it can be tried on any repo
-  fs.writeFileSync(installed, fs.readFileSync(installed, 'utf8').replace(a, b));
-  assert.match(cli(root, ['list']).out, /^build$/m);
-
-  assert.equal(specId('github:bantonlab/shipwise#main'), null, 'only a commit pins a version');
-  assert.equal(specId('0.4.0'), '0.4.0');
+  const local = tempRepo();
+  fs.mkdirSync(path.join(local, '.shipwise'), { recursive: true });
+  fs.writeFileSync(path.join(local, '.shipwise', 'config.json'), '{"tasks": {"commit": false}}');
+  cli(local, ['init']);
+  assert.match(fs.readFileSync(path.join(local, '.gitignore'), 'utf8'), /^\/tasks\/$/m);
 });
 
-test('a teammate gets an empty task list, is pointed to someone else\'s task, and a checkout warns', () => {
+test('a repo with its own tasks/ folder gets shp-tasks/ instead', () => {
   const root = tempRepo();
-  const alice = { SHIPWISE_USER: 'alice' };
-  const bob = { SHIPWISE_USER: 'bob' };
-  const first = cli(root, ['init'], alice);
-  assert.ok(fs.existsSync(path.join(root, 'tasks', 'alice', 'tasks.md')), 'the sample for whoever sets it up');
-  assert.match(first.out, /Note: this is a shipwise checkout.*\n.*only exists on this machine/);
-  assert.doesNotMatch(cli(root, ['init'], alice).out, /Note:/, 'only when it writes the commands');
-
-  const second = cli(root, ['init'], bob);
-  assert.match(second.out, /Tasks\s+your task list\s+tasks\/bob\/tasks\.md/);
-  assert.equal(fs.readFileSync(path.join(root, 'tasks', 'bob', 'tasks.md'), 'utf8'),
-    '# Tasks\n\n<!-- Newest first. Add "## Task: title" at the top, then run /shipwise build in Claude Code. -->\n',
-    'an empty list for a teammate: the sample is for whoever sets the repo up');
-  fs.rmSync(path.join(root, 'tasks', 'bob'), { recursive: true });
-
-  cli(root, ['tasks'], alice); // numbers alice's sample task: Task 1
-  const theirs = cli(root, ['start', 'build', '--task', '1'], bob);
-  assert.equal(theirs.status, 1);
-  assert.match(theirs.out, /no Task 1 in tasks\/bob\/tasks\.md or its archive\. Task 1 in tasks\/alice\/tasks\.md is someone else's; .*`tasks\/alice\/tasks\.md task 1`/);
-  assert.match(cli(root, ['start', 'build', '--task', '9'], bob).out, /no Task 9 in tasks\/bob\/tasks\.md or its archive$/m);
-
-  assert.ok(fs.existsSync(path.join(root, 'tasks', 'bob', 'tasks.md')), 'a first /shipwise starts the list too');
-  const own = cli(root, ['start', 'build', '--task', 'Add a footer'], bob);
-  assert.equal(own.status, 0, own.out);
-  assert.match(fs.readFileSync(path.join(root, 'tasks', 'bob', 'tasks.md'), 'utf8'), /## Task 1: Add a footer/);
+  fs.mkdirSync(path.join(root, 'tasks'));
+  fs.writeFileSync(path.join(root, 'tasks', 'theirs.md'), 'x');
+  assert.equal(cli(root, ['init'], { SHIPWISE_USER: 'Ada Lovelace' }).status, 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.shipwise', 'config.json'), 'utf8')).tasks.dir, 'shp-tasks');
+  assert.ok(fs.existsSync(path.join(root, 'shp-tasks', 'ada-lovelace', 'tasks.md')));
+  assert.deepEqual(fs.readdirSync(path.join(root, 'tasks')), ['theirs.md']);
 });
 
 test('init never re-adds what the repo deleted, until asked to restore or reset it', () => {
   const root = tempRepo();
-  const skills = path.join(root, '.claude', 'skills');
-  const flows = path.join(root, '.claude', 'shipwise', 'workflows');
+  const skills = path.join(root, '.agents', 'skills');
+  const flows = path.join(root, '.shipwise', 'workflows');
   cli(root, ['init']);
   fs.rmSync(path.join(skills, 'shp-review-data'), { recursive: true });
   fs.rmSync(path.join(flows, 'review.json'));
@@ -218,13 +189,13 @@ test('run records are kept out of git, and out of images when the repo builds an
   cli(root, ['init']);
   cli(root, ['init']);
 
-  const runs = path.join(root, '.claude', 'shipwise', 'runs', 'r1');
+  const runs = path.join(root, '.shipwise', 'runs', 'r1');
   fs.mkdirSync(runs, { recursive: true });
   fs.writeFileSync(path.join(runs, 'run.json'), '{}');
   const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: root, encoding: 'utf8' });
   assert.doesNotMatch(status.stdout, /runs/);
   assert.equal(fs.readFileSync(path.join(root, '.dockerignore'), 'utf8'),
-    'node_modules\n# shipwise run records\n.claude/shipwise/runs\n', 'added once');
+    'node_modules\n# shipwise run records\n.shipwise/runs\n', 'added once');
 
   const plain = tempRepo();
   cli(plain, ['init']);
@@ -234,52 +205,34 @@ test('run records are kept out of git, and out of images when the repo builds an
 test('a repo set up before the install record keeps its deletions', () => {
   const root = tempRepo();
   cli(root, ['init']);
-  fs.rmSync(path.join(root, '.claude', 'shipwise', 'installed.json'));
-  fs.rmSync(path.join(root, '.claude', 'skills', 'shp-review-data'), { recursive: true });
+  fs.rmSync(path.join(root, '.shipwise', 'installed.json'));
+  fs.rmSync(path.join(root, '.agents', 'skills', 'shp-review-data'), { recursive: true });
 
   cli(root, ['init']);
-  assert.ok(!fs.existsSync(path.join(root, '.claude', 'skills', 'shp-review-data')));
-  assert.ok(fs.existsSync(path.join(root, '.claude', 'shipwise', 'installed.json')));
+  assert.ok(!fs.existsSync(path.join(root, '.agents', 'skills', 'shp-review-data')));
+  assert.ok(fs.existsSync(path.join(root, '.shipwise', 'installed.json')));
 });
 
 test('a settings file with a typo stops init and runs, and is left as it was', () => {
   const root = tempRepo();
-  const file = path.join(root, '.claude', 'shipwise', 'config.json');
+  const file = path.join(root, '.shipwise', 'config.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, '{"tasks": {"dir": "docs/tasks",}}');
 
   const init = cli(root, ['init']);
   assert.equal(init.status, 1);
-  assert.match(init.out, /^shipwise: \.claude\/shipwise\/config\.json isn't valid JSON/m);
+  assert.match(init.out, /^shipwise: \.shipwise\/config\.json isn't valid JSON/m);
   assert.doesNotMatch(init.out, /at .*\.js:\d+/, 'one line, no stack trace');
   assert.equal(fs.readFileSync(file, 'utf8'), '{"tasks": {"dir": "docs/tasks",}}');
   assert.ok(!fs.existsSync(path.join(root, 'tasks')));
-});
-
-test('a run is started with a task, fed each result, and reports where it is', () => {
-  const root = tempRepo();
-  cli(root, ['init']);
-  const started = cli(root, ['start', 'build', '--task', 'Add a footer'], { CLAUDE_CODE_SESSION_ID: 'sess-9' });
-  assert.equal(started.status, 0, started.out);
-  const { run, action } = JSON.parse(started.out);
-  assert.equal(action.kind, 'agent');
-  assert.equal(action.node, 'implement');
-
-  const next = cli(root, ['next', run, '--node', 'implement', '--agent-id', 'a1'], {}, 'Done.\n```json\n{"summary":"Footer added."}\n```');
-  assert.equal(next.status, 0, next.out);
-  assert.equal(JSON.parse(next.out).action.node, 'commit');
-
-  assert.match(cli(root, ['status']).out, new RegExp(`${run}\\s+running\\s+at commit`));
-  assert.equal(cli(root, ['next', run, '--node', 'implement']).status, 1, 'not its turn');
-  assert.match(cli(root, ['stop', run]).out, /stopped/);
 });
 
 test('check fails on a broken workflow or script', () => {
   const root = tempRepo();
   fs.mkdirSync(path.join(root, '.claude', 'workflows'), { recursive: true });
   fs.writeFileSync(path.join(root, '.claude', 'workflows', 'bad.js'), 'const x = Date.now()');
-  fs.mkdirSync(path.join(root, '.claude', 'shipwise', 'workflows'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.claude', 'shipwise', 'workflows', 'empty.json'), '{"version":2,"nodes":[],"edges":[]}');
+  fs.mkdirSync(path.join(root, '.shipwise', 'workflows'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.shipwise', 'workflows', 'empty.json'), '{"version":2,"nodes":[],"edges":[]}');
   const result = cli(root, ['check']);
   assert.equal(result.status, 1);
   assert.match(result.out, /✗ bad\.js/);
@@ -293,7 +246,7 @@ test('import copies a folder of skills into the repo', () => {
   fs.writeFileSync(path.join(pack, 'audit', 'SKILL.md'), '---\nname: audit\ndescription: d\n---\n');
   const result = cli(root, ['import', pack]);
   assert.equal(result.status, 0, result.out);
-  assert.ok(fs.existsSync(path.join(root, '.claude', 'skills', 'audit', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'audit', 'SKILL.md')));
   assert.equal(cli(root, ['import']).status, 1);
 });
 
@@ -333,7 +286,7 @@ test('shipwise alone sets a repo up the first time and opens the page; outside a
   const first = await open();
   assert.match(first, /Setting up/);
   assert.match(first, /✓ Workflows\s+build, feature, review/);
-  assert.match(first, /\/shipwise-setup/, 'the one next step');
+  assert.match(first, /shipwise-setup\/SKILL\.md/, 'the one next step');
   assert.match(first, /shipwise ui: http:\/\/127\.0\.0\.1:\d+\/\?token=/);
 
   const second = await open();

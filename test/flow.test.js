@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { checkFlow, fieldsOf, fill } from '../lib/flow.js';
+import { checkFlow, fieldsOf } from '../lib/flow.js';
 import { PKG } from './helpers.js';
 
 /**
@@ -73,18 +73,7 @@ test('an unreachable node is a warning, not an error', () => {
   assert.match(check.warnings.join('\n'), /Lost/);
 });
 
-test('placeholders fill from the task, args and earlier outputs', () => {
-  const text = fill('{{task}} on {{args.base}}: {{commit.commit}} {{commit}} {{review.feedback}} {{later.x}}', {
-    task: 'Fix it',
-    args: { base: 'main' },
-    outputs: {
-      commit: { summary: 'Committed.', commit: 'abc123' },
-      review: { feedback: ['one', 'two'] },
-    },
-  });
-  assert.match(text, /^Fix it on main: abc123 \{\n {2}"summary": "Committed\."/, 'a whole output is shown as JSON');
-  assert.match(text, /- one\n- two/);
-  assert.match(text, /not available yet/);
+test('an agent node offers its summary, its pass/fail answer and its declared fields', () => {
   assert.deepEqual(fieldsOf({ kind: 'agent', decides: 'q', outputs: [{ name: 'commit', type: 'text' }] }),
     ['summary', 'passed', 'commit']);
 });
@@ -103,4 +92,22 @@ test('an agent follows a list of skills, and older flows naming one skill still 
   assert.match(errors({ skill: 'shp-build', skills: ['shp-plan'] }), /skills list only/);
   assert.match(errors({ skills: ['shp-build', 'shp-build'] }), /twice/);
   assert.match(errors({ skills: ['../etc'] }), /isn't a skill name/);
+});
+
+test('the workflow-building skill\'s example passes the checks, with only the warning it explains', () => {
+  const skill = fs.readFileSync(path.join(PKG, 'templates', 'commands', 'shipwise-workflows', 'SKILL.md'), 'utf8');
+  const example = skill.split('## Example')[1].match(/```json\n([\s\S]*?)```/)?.[1] ?? '';
+  const check = checkFlow(JSON.parse(example), { models: ['opus'] });
+  assert.deepEqual(check.errors, []);
+  assert.deepEqual(check.warnings, ['"Your review" has no changes edge, so asking for changes stops the run']);
+});
+
+test('a node may name only the repo\'s models, when the repo lists them', () => {
+  const flow = shipped('build');
+  flow.nodes[1].model = 'gemini-3-pro';
+  assert.deepEqual(checkFlow(flow).warnings, [], 'no list: any model');
+  assert.match(checkFlow(flow, { models: ['opus', 'sonnet'] }).warnings.join('\n'), /model "gemini-3-pro" isn't in this repo's models \(opus, sonnet\)/);
+  assert.deepEqual(checkFlow(flow, { models: ['gemini-3-pro'] }).warnings, []);
+  flow.nodes[1].model = 'two words';
+  assert.match(checkFlow(flow).errors.join('\n'), /the model is a name/);
 });

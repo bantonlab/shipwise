@@ -58,14 +58,14 @@ test('importing a folder copies instruction files only, keeps the repo\'s own, a
   skill(path.join(source, 'keep'), 'from the pack');
 
   const root = tempRepo();
-  skill(path.join(root, '.claude', 'skills', 'keep'), 'the repo\'s own');
+  skill(path.join(root, '.agents', 'skills', 'keep'), 'the repo\'s own');
 
   const result = importSkills(root, source);
   assert.deepEqual(result.imported, ['lint']);
   assert.deepEqual(result.kept, ['keep']);
   assert.ok(result.skipped.some((line) => line.includes('run.sh')));
   assert.ok(result.skipped.some((line) => line.includes('linked.md')));
-  const dest = path.join(root, '.claude', 'skills', 'lint');
+  const dest = path.join(root, '.agents', 'skills', 'lint');
   assert.ok(fs.existsSync(path.join(dest, 'notes', 'rules.md')));
   assert.ok(!fs.existsSync(path.join(dest, 'run.sh')));
   assert.ok(!fs.existsSync(path.join(dest, 'linked.md')));
@@ -76,8 +76,8 @@ test('importing a folder copies instruction files only, keeps the repo\'s own, a
 
 test('shipwise\'s own commands aren\'t offered as skills', () => {
   const root = tempRepo();
-  skill(path.join(root, '.claude', 'skills', 'shipwise'), 'the command');
-  skill(path.join(root, '.claude', 'skills', 'build'), 'build');
+  skill(path.join(root, '.agents', 'skills', 'shipwise'), 'the command');
+  skill(path.join(root, '.agents', 'skills', 'build'), 'build');
   assert.deepEqual(repoSkills(root).map((each) => each.name), ['build']);
 });
 
@@ -101,7 +101,7 @@ test('the picker offers the repo\'s skills, then the installed ones Claude Code 
   fs.writeFileSync(path.join(plugin, '.claude-plugin', 'plugin.json'), '{"name":"pstack"}');
 
   const root = tempRepo();
-  skill(path.join(root, '.claude', 'skills', 'qa'), 'the repo\'s own qa');
+  skill(path.join(root, '.agents', 'skills', 'qa'), 'the repo\'s own qa');
 
   const before = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = config;
@@ -121,7 +121,7 @@ test('the picker offers the repo\'s skills, then the installed ones Claude Code 
 
 test('a description written as a YAML block is read as one line', () => {
   const root = tempRepo();
-  const dir = path.join(root, '.claude', 'skills', 'docs');
+  const dir = path.join(root, '.agents', 'skills', 'docs');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'SKILL.md'),
     '---\nname: docs\ndescription: >-\n  Write docs in the house\n  style.\nlicense: MIT\n---\nBody\n');

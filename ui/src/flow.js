@@ -125,8 +125,8 @@ export function placeholdersFor(flow, id) {
     group: 'This run',
     later: false,
     items: [
-      { ref: 'task', hint: 'The task given to /shipwise.' },
-      ...(flow.args ?? []).map((/** @type {any} */ a) => ({ ref: `args.${a.name}`, hint: `The ${a.name} argument given to /shipwise.` })),
+      { ref: 'task', hint: 'The task the run was given.' },
+      ...(flow.args ?? []).map((/** @type {any} */ a) => ({ ref: `args.${a.name}`, hint: `The ${a.name} argument the run was given.` })),
     ],
   };
   const first = reachableAvoiding(flow, id);

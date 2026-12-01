@@ -178,7 +178,7 @@ export function Workflows({ name, catalog, skills, navigate, dark }) {
         {!name && list && !list.flows.length && (
           <Empty icon={<Workflow size={20} />} title="Draw your first workflow">
             A workflow is a graph of agents, commands and your reviews. Create one on the left, then run it in Claude Code with
-            <code className="mx-1 font-mono text-foreground">/shipwise &lt;name&gt; &lt;task&gt;</code>.
+            <code className="mx-1 font-mono text-foreground">run &lt;name&gt; on &lt;task&gt;</code>.
           </Empty>
         )}
       </main>
@@ -635,7 +635,7 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
               </div>
             )}
           </div>
-          <CopyCommand text={`/shipwise ${draft.name} <task>`} className="hidden w-60 xl:flex" />
+          <CopyCommand text={`run ${draft.name} on <task>`} className="hidden w-60 xl:flex" />
           <Button variant="primary" onClick={save} disabled={!dirty} title="Save (⌘S)"><Save size={14} /> Save</Button>
         </header>
         {error && <div className="border-b border-danger/25 bg-danger-soft px-5 py-2 text-[12.5px] text-danger">{error}</div>}
@@ -850,7 +850,7 @@ function ScriptEditor({ file }) {
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-5">
         <FileCode2 size={16} className="text-subtle" />
         <h1 className="flex-1 truncate font-mono text-[13px] font-semibold">.claude/workflows/{file}</h1>
-        <CopyCommand text={`/shipwise ${file.replace(/\.js$/, '')} <task>`} className="hidden w-60 lg:flex" />
+        <CopyCommand text={`run the ${file.replace(/\.js$/, '')} workflow on <task>`} className="hidden w-60 lg:flex" />
         <Button
           variant="primary"
           disabled={code === saved || check.errors.length > 0}

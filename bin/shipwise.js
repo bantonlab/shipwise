@@ -14,6 +14,10 @@
  *       has and never re-adds a starter skill or workflow the repo deleted. --restore puts back
  *       missing ones; --reset replaces one with the starter copy.
  *   shipwise ui                  Open the editor without setting anything up.
+ *   shipwise upgrade             Move the repo to the shipwise you ran: its version, /shipwise
+ *                                commands and new starter skills and workflows.
+ *   shipwise install             Install the version this repo uses on this machine. Changes
+ *                                nothing in the repo.
  *   shipwise list                The repo's workflows.
  *   shipwise check [name]        Check the workflows (or one); exits 1 on errors.
  *   shipwise tasks               Your task list (✓ finished).
@@ -32,6 +36,7 @@
  *   shipwise version
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -40,13 +45,15 @@ import {
   currentAction, gotoNode, listFlows, listShipwiseRuns, readFlow, readRun, record, startRun, stopRun,
 } from '../lib/engine.js';
 import { errorMessage } from '../lib/errors.js';
-import { CLI_PLACEHOLDER, pinnedCli } from '../lib/cli.js';
+import {
+  CLI_PLACEHOLDER, INSTALL_DIR, installVersion, pinCli, selfSpec, specId, specLabel,
+} from '../lib/cli.js';
 import { FLOWS_DIR, NPX, RUNS_DIR, checkFlow } from '../lib/flow.js';
 import { CONFIG_FILE, DEFAULT_TASKS, readConfig, readRawConfig } from '../lib/config.js';
 import { claudeConfigDir, projectSlug } from '../lib/runs.js';
 import { SKILLS_DIR, importSkills, installedSkills, repoSkills } from '../lib/skills.js';
 import {
-  addTask, commitTasks, duplicateTasks, findTask, listTasks, userSlug, writeResult,
+  addTask, commitTasks, duplicateTasks, findTask, listTasks, othersWithTask, userSlug, writeResult,
 } from '../lib/tasks.js';
 import { nextSteps, painters, styleFor, summary, wordmark } from '../lib/screen.js';
 import { DEFAULT_PORT, startUi } from '../lib/ui.js';
@@ -157,6 +164,10 @@ function attempt(fn) {
  * What init changed, by kind.
  *
  * @typedef {object} InitChanges
+ * @property {boolean} installed - Whether this version was just copied to ~/.claude/shipwise/.
+ * @property {string | null} pinned - The version the repo now uses, when that changed.
+ * @property {boolean} localOnly - Whether the commands call a checkout on this machine.
+ * @property {boolean} sampleTask - Whether the task list added has the sample task.
  * @property {string[]} commands - shipwise's own command files added.
  * @property {string[]} updatedCommands - shipwise's own command files brought up to date.
  * @property {string[]} skills - Starter skills added.
@@ -177,6 +188,8 @@ function attempt(fn) {
  * @typedef {object} Installed
  * @property {string[]} skills - Starter skill names.
  * @property {string[]} workflows - Default workflow names.
+ * @property {string | null} shipwise - The shipwise version the repo uses, as a spec
+ *   (lib/cli.js); null when it doesn't record one.
  */
 
 /**
@@ -216,12 +229,13 @@ function readInstalled(root) {
   const file = path.join(root, INSTALLED_FILE);
   if (fs.existsSync(file)) {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return { skills: namesIn(raw.skills), workflows: namesIn(raw.workflows) };
+    const shipwise = typeof raw.shipwise === 'string' ? raw.shipwise : null;
+    return { skills: namesIn(raw.skills), workflows: namesIn(raw.workflows), shipwise };
   }
 
   const setUpBefore = fs.existsSync(path.join(root, COMMAND_FILES['SKILL.md']));
-  if (!setUpBefore) return { skills: [], workflows: [] };
-  return { skills: starterNames('skills'), workflows: starterNames('workflows') };
+  if (!setUpBefore) return { skills: [], workflows: [], shipwise: null };
+  return { skills: starterNames('skills'), workflows: starterNames('workflows'), shipwise: null };
 }
 
 /**
@@ -233,9 +247,11 @@ function readInstalled(root) {
 function writeInstalled(root, installed) {
   const file = path.join(root, INSTALLED_FILE);
   const text = `${JSON.stringify({
-    about: 'Starter skills and workflows shipwise has added. `shipwise init` won\'t add these '
-      + 'again, so deleted ones stay deleted. `init --restore` puts back missing ones; '
-      + '`init --reset <name>` replaces one with the starter copy.',
+    about: 'The shipwise version this repo uses, and the starter skills and workflows it has '
+      + 'added. `shipwise upgrade` moves the version. `shipwise init` won\'t add these skills '
+      + 'and workflows again, so deleted ones stay deleted. `init --restore` puts back missing '
+      + 'ones; `init --reset <name>` replaces one with the starter copy.',
+    ...(installed.shipwise ? { shipwise: installed.shipwise } : {}),
     skills: [...new Set(installed.skills)].sort(),
     workflows: [...new Set(installed.workflows)].sort(),
   }, null, 2)}\n`;
@@ -259,7 +275,7 @@ function writeInstalled(root, installed) {
 function setUp(root, { restore = false, reset = [] } = {}) {
   /** @type {InitChanges} */
   const changes = {
-    commands: [], updatedCommands: [], skills: [], workflows: [], restored: [], tasks: [],
+    installed: false, pinned: null, localOnly: false, sampleTask: false, commands: [], updatedCommands: [], skills: [], workflows: [], restored: [], tasks: [],
     settings: null, ignored: [], dockerIgnored: false,
     taskSettings: readConfig(root).tasks,
   };
@@ -271,8 +287,15 @@ function setUp(root, { restore = false, reset = [] } = {}) {
       + `They are: ${[...starterNames('skills'), ...starterNames('workflows')].join(', ')}`);
   }
   const installed = readInstalled(root);
+  // someone set the repo up before: this is a teammate, or a later run
+  const first = !fs.existsSync(path.join(root, COMMAND_FILES['SKILL.md']));
 
-  const cli = pinnedCli(PKG, VERSION);
+  const pinned = pinCli(PKG, VERSION);
+  changes.localOnly = pinned.spec === null && pinned.command.startsWith('node ');
+  changes.installed = pinned.added;
+  if (pinned.spec && pinned.spec !== installed.shipwise) changes.pinned = pinned.spec;
+  installed.shipwise = pinned.spec;
+  const cli = pinned.command;
   for (const [from, to] of Object.entries(COMMAND_FILES)) {
     const dest = path.join(root, to);
     // pinned, so /shipwise runs the same version as the instructions it follows
@@ -312,7 +335,7 @@ function setUp(root, { restore = false, reset = [] } = {}) {
   }
   writeInstalled(root, installed);
 
-  setUpTasks(root, changes);
+  setUpTasks(root, changes, first);
 
   const gitignore = path.join(root, '.gitignore');
   const ignored = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, 'utf8') : '';
@@ -348,8 +371,10 @@ function setUp(root, { restore = false, reset = [] } = {}) {
  *
  * @param {string} root - The repo root.
  * @param {InitChanges} changes - Where to note what was added.
+ * @param {boolean} first - Whether the repo is being set up for the first time, which adds a
+ *   task list with a sample task for the person doing it.
  */
-function setUpTasks(root, changes) {
+function setUpTasks(root, changes, first) {
   if (!readRawConfig(root)) {
     const taken = fs.existsSync(path.join(root, DEFAULT_TASKS.dir));
     const dir = taken ? `shp-${DEFAULT_TASKS.dir}` : DEFAULT_TASKS.dir;
@@ -362,14 +387,37 @@ function setUpTasks(root, changes) {
   changes.taskSettings = tasks;
   if (!tasks.enabled) return;
 
-  const user = userSlug(root);
-  for (const [from, to] of [['README.md', 'README.md'], ['tasks.md', `${user}/tasks.md`]]) {
-    const dest = path.join(root, tasks.dir, to);
-    if (fs.existsSync(dest)) continue;
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(path.join(TEMPLATES, 'tasks', from), dest);
-    changes.tasks.push(`${tasks.dir}/${to}`);
+  const readme = path.join(root, tasks.dir, 'README.md');
+  if (!fs.existsSync(readme)) {
+    fs.mkdirSync(path.dirname(readme), { recursive: true });
+    fs.copyFileSync(path.join(TEMPLATES, 'tasks', 'README.md'), readme);
+    changes.tasks.push(`${tasks.dir}/README.md`);
   }
+  const list = startTaskList(root, userSlug(root), first);
+  if (list) {
+    changes.tasks.push(list);
+    changes.sampleTask = first;
+  }
+}
+
+/**
+ * Starts a person's task list when they don't have one: with the sample task for whoever sets
+ * the repo up, empty for a teammate joining later.
+ *
+ * @param {string} root - The repo root.
+ * @param {string} user - Their folder name.
+ * @param {boolean} sample - Whether to include the sample task.
+ * @returns {string | null} The list, relative to the repo root, when it was added.
+ */
+function startTaskList(root, user, sample) {
+  const file = tasksPath(root, user);
+  if (fs.existsSync(file)) return null;
+  const template = fs.readFileSync(path.join(TEMPLATES, 'tasks', 'tasks.md'), 'utf8');
+  const text = sample ? template : `${template.split(/\n## /)[0].trimEnd()}\n`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+
+  return path.relative(root, file).split(path.sep).join('/');
 }
 
 /**
@@ -391,6 +439,14 @@ function commandNames(files) {
 function summaryLines(changes) {
   /** @type {import('../lib/screen.js').SummaryLine[]} */
   const lines = [];
+  if (changes.installed) {
+    lines.push({ label: 'Installed', text: `shipwise v${VERSION}, for /shipwise`, detail: `~/${INSTALL_DIR}` });
+  }
+  if (changes.pinned) {
+    lines.push({
+      label: 'Version', text: `this repo uses shipwise ${specLabel(changes.pinned)}`, detail: INSTALLED_FILE,
+    });
+  }
   if (changes.restored.length) {
     lines.push({ label: 'Restored', text: changes.restored.join(', '), updated: true });
   }
@@ -417,7 +473,8 @@ function summaryLines(changes) {
   }
   const list = changes.tasks.find((file) => file.endsWith('/tasks.md'));
   if (list) {
-    lines.push({ label: 'Tasks', text: 'your task list, with a sample task', detail: list });
+    const text = changes.sampleTask ? 'your task list, with a sample task' : 'your task list';
+    lines.push({ label: 'Tasks', text, detail: list });
   }
   else if (changes.tasks.length) lines.push({ label: 'Tasks', text: changes.tasks.join(', ') });
   if (changes.settings) {
@@ -468,9 +525,17 @@ async function setUpAndShow({ opening, restore, reset }) {
   const style = styleFor(process.stdout, process.env);
   const reveal = style.color && !process.env.CI;
 
+  const wroteCommands = changes.commands.length + changes.updatedCommands.length > 0;
+  const warning = changes.localOnly && wroteCommands
+    ? `  Note: this is a shipwise checkout, so /shipwise here calls ${path.join(PKG, 'bin', 'shipwise.js')},\n`
+      + '  which only exists on this machine. Before committing for a team, set the repo up with\n'
+      + '  `npx github:bantonlab/shipwise upgrade`.\n'
+    : null;
+
   if (!first) {
     if (lines.length) await printLines(summary(style, lines), false);
     else if (!opening) console.log('shipwise is already set up here; nothing changed.');
+    if (warning) console.log(`\n${warning}`);
     return;
   }
 
@@ -481,6 +546,7 @@ async function setUpAndShow({ opening, restore, reset }) {
   console.log('');
   await printLines(nextSteps(style, nextStepsFor(changes, opening)), false);
   console.log('');
+  if (warning) console.log(warning);
 }
 
 /**
@@ -524,6 +590,32 @@ function nextStepsFor(changes, opening) {
  */
 function cmdInit(opts = {}) {
   return setUpAndShow({ opening: false, ...opts });
+}
+
+/**
+ * `shipwise upgrade`: moves the repo to the shipwise that's running. Never handed off, so the
+ * version it records is this one.
+ *
+ * @returns {Promise<void>} Once it's printed.
+ */
+async function cmdUpgrade() {
+  await setUpAndShow({ opening: false });
+}
+
+/**
+ * `shipwise install`: installs the version the repo records on this machine. Changes nothing
+ * in the repo. /shipwise runs it when the repo's version isn't here yet.
+ */
+function cmdInstall() {
+  const root = findRepoRoot();
+  const spec = readInstalled(root).shipwise;
+  if (!spec) {
+    die("this repo doesn't record a shipwise version yet. "
+      + '`npx github:bantonlab/shipwise upgrade` records the latest one.');
+  }
+  const { path: script, added } = attempt(() => installVersion(spec));
+  const where = path.dirname(path.dirname(script)).replace(os.homedir(), '~');
+  console.log(`shipwise ${specLabel(spec)} ${added ? 'installed' : 'is installed'} in ${where}.`);
 }
 
 /**
@@ -665,6 +757,7 @@ function cmdStart(name, opts) {
 function taskFor(root, given) {
   if (!readConfig(root).tasks.enabled) return { text: given };
   const user = userSlug(root);
+  startTaskList(root, user, false);
   const number = given.match(/^(?:task\s*)?#?(\d+)$/i)?.[1];
 
   let found;
@@ -674,8 +767,13 @@ function taskFor(root, given) {
 
   if (!found) {
     const file = path.relative(root, tasksPath(root, user));
-    die(number !== undefined ? `no Task ${number} in ${file} or its archive`
-      : `no unfinished task in ${file}: add one at the top, or give the task`);
+    if (number === undefined) die(`no unfinished task in ${file}: add one at the top, or give the task`);
+    const others = othersWithTask(root, user, Number(number));
+    const hint = others.length
+      ? `. Task ${number} in ${others.join(' and in ')} is someone else's; to take it on, give `
+        + `the task as \`${others[0]} task ${number}\``
+      : '';
+    die(`no Task ${number} in ${file} or its archive${hint}`);
   }
 
   return { text: found.text, taskRef: found.ref };
@@ -869,6 +967,34 @@ function printUsage() {
   console.log(block.replace(/^\/\*\*\n|\*\/$/g, '').replace(/^ \* ?/gm, '').trim());
 }
 
+/**
+ * Hands the command to the version the repo records, when that's not the one running: the
+ * npx command runs the latest, and the repo stays on its own version until `upgrade`. A
+ * checkout never hands off, so it can be tried on any repo. `upgrade` and `install` run here.
+ *
+ * @param {string[]} argv - The arguments, as typed.
+ */
+function handOff(argv) {
+  const command = argv[0]?.startsWith('-') ? undefined : argv[0];
+  if (command === 'upgrade' || command === 'install') return;
+  const self = selfSpec(PKG, VERSION);
+  if (!self) return;
+  const root = repoRoot();
+  if (!root) return;
+  const recorded = readInstalled(root).shipwise;
+  if (!recorded || recorded === self || !specId(recorded)) return;
+
+  if (!command || command === 'ui' || command === 'init') {
+    console.error(`shipwise: this repo uses shipwise ${specLabel(recorded)}. `
+      + `\`npx github:bantonlab/shipwise upgrade\` moves it to the one you ran (${specLabel(self)}).`);
+  }
+  const { path: script } = attempt(() => installVersion(recorded));
+  const child = spawnSync(process.execPath, [script, ...argv], { stdio: 'inherit' });
+  process.exit(child.status ?? 1);
+}
+
+handOff(process.argv.slice(2));
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -898,6 +1024,8 @@ const { values, positionals } = parseArgs({
  */
 const COMMANDS = {
   init: () => cmdInit({ restore: values.restore, reset: values.reset ?? [] }),
+  upgrade: () => cmdUpgrade(),
+  install: () => cmdInstall(),
   list: () => cmdList(),
   check: () => cmdCheck(positionals[1]),
   import: () => cmdImport(positionals[1], { only: values.only, force: values.force }),

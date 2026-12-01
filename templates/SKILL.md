@@ -15,15 +15,16 @@ exact prompt, which agent to continue, and when a loop has used up its tries. Th
 this command is their request to run it, so you may start agents and run workflow scripts for
 it.
 
-`<cli>` below means `{{SHIPWISE_CLI}}`: shipwise's CLI, pinned to the version that set this
-repo up. Every action the CLI prints includes a `next` field holding the exact command for
-reporting back; use it.
+`<cli>` below means `{{SHIPWISE_CLI}}`: shipwise's CLI, the version this repo uses, installed
+on this machine, so it never needs the network. Every action the CLI prints includes a `next`
+field holding the exact command for reporting back; use it.
 
-If a `next` command fails because its file is gone (npx's cache was cleared), run the same
-command again with `<cli>` in place of `node …/shipwise.js`: npx downloads that version again.
-If `<cli>` itself fails (offline, or the version can't be fetched), stop and tell the person:
-shipwise's CLI couldn't be fetched, so the run is paused where it was. Rerunning
-`npx github:bantonlab/shipwise` in the repo, then `/shipwise <run>`, picks it up again.
+If `<cli>` or a `next` command fails because its file doesn't exist, that version isn't on
+this machine yet (a teammate set the repo up, or the copy was deleted). Run
+`npx -y github:bantonlab/shipwise install` once: it installs the version this repo records and
+changes nothing in the repo. Then run the failed command again and carry on. If the install
+fails too (offline, say), stop and tell the person: shipwise couldn't be installed, so the run
+is paused where it was, and `/shipwise <run>` picks it up once it can be.
 
 ## Start
 

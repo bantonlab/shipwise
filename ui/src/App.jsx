@@ -3,7 +3,7 @@
  * Routes live in the URL's hash (#/workflows/build, #/runs/<id>, #/sessions), so a reload or a
  * shared link opens the same view.
  */
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Runs } from './pages/Runs.jsx';
 import { Sessions } from './pages/Sessions.jsx';
@@ -41,10 +41,10 @@ function storedTheme() {
 }
 
 /**
- * Follows the theme choice, and the system's when that's the choice.
+ * Follows the theme the person picked, and the system's until they pick one.
  *
- * @returns {{ theme: string, dark: boolean, cycle: () => void }} The choice, whether it's dark,
- *   and a function that moves to the next choice.
+ * @returns {{ dark: boolean, choose: (next: 'light' | 'dark') => void }} Whether the page is
+ *   dark, and a function that picks a theme and keeps it.
  */
 function useTheme() {
   const [theme, setTheme] = useState(storedTheme);
@@ -68,20 +68,60 @@ function useTheme() {
   }, [dark]);
 
   /**
-   * Moves to the next choice: system, light, dark.
+   * Picks a theme and keeps it in the browser.
+   *
+   * @param {'light' | 'dark'} next - The theme to show.
    */
-  const cycle = () => {
-    const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
+  const choose = (next) => {
     setTheme(next);
     try {
-      if (next === 'system') localStorage.removeItem('shipwise-theme');
-      else localStorage.setItem('shipwise-theme', next);
+      localStorage.setItem('shipwise-theme', next);
     } catch {
       // the choice lasts until the page closes
     }
   };
 
-  return { theme, dark, cycle };
+  return { dark, choose };
+}
+
+const THEMES = /** @type {const} */ ([
+  { id: 'light', label: 'Light theme', Icon: Sun },
+  { id: 'dark', label: 'Dark theme', Icon: Moon },
+]);
+
+/**
+ * The theme switch: a sun and a moon side by side, the one showing now lit.
+ *
+ * @param {object} props - The props.
+ * @param {boolean} props.dark - Whether the page is dark now.
+ * @param {(next: 'light' | 'dark') => void} props.choose - Picks a theme.
+ * @returns {import('react').ReactNode} The switch.
+ */
+function ThemeSwitch({ dark, choose }) {
+  const current = dark ? 'dark' : 'light';
+  return (
+    <div role="radiogroup" aria-label="Theme" className="flex items-center gap-px rounded-md border border-border p-px">
+      {THEMES.map(({ id, label, Icon }) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={current === id}
+          aria-label={label}
+          title={label}
+          onClick={() => choose(id)}
+          className={cx(
+            'grid size-6 cursor-pointer place-items-center rounded-sm transition-colors',
+            current === id
+              ? 'bg-raised text-foreground ring-1 ring-border-strong'
+              : 'text-subtle hover:text-foreground',
+          )}
+        >
+          <Icon size={14} />
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -112,7 +152,7 @@ export function App() {
   const [catalog, setCatalog] = useState(/** @type {any} */ (null));
   const [skills, setSkills] = useState(/** @type {any[]} */ ([]));
   const [failed, setFailed] = useState('');
-  const { theme, dark, cycle } = useTheme();
+  const { dark, choose } = useTheme();
 
   useEffect(() => {
     /**
@@ -139,7 +179,6 @@ export function App() {
   }, []);
 
   const [tab, sub] = route;
-  const ThemeIcon = theme === 'system' ? Monitor : theme === 'dark' ? Moon : Sun;
 
   return (
     <div className="flex h-full flex-col">
@@ -166,14 +205,7 @@ export function App() {
         </nav>
         <div className="ml-auto flex items-center gap-3">
           {meta?.version && <span className="font-mono text-[10.5px] tracking-[0.06em] text-subtle">v{meta.version}</span>}
-          <button
-            type="button"
-            onClick={cycle}
-            title={`Theme: ${theme}. Click to change.`}
-            className="grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-foreground cursor-pointer"
-          >
-            <ThemeIcon size={14} />
-          </button>
+          <ThemeSwitch dark={dark} choose={choose} />
         </div>
       </header>
       <div className="min-h-0 flex-1">

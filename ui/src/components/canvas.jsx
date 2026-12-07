@@ -134,29 +134,42 @@ export function withChips(text) {
 }
 
 /**
- * Frames a flow in the canvas at a zoom where its cards stay readable: the whole flow when it
- * fits, otherwise its top, or the node to keep in view.
+ * Frames a flow in the canvas at a zoom where its cards stay readable: centred and whole when
+ * it fits, otherwise zoomed out to fit its width (down to half size) and showing its top, or
+ * the node to keep in view.
  *
  * @param {any} flow - The flow.
  * @param {HTMLElement | null} el - The canvas's box.
  * @param {(viewport: { x: number, y: number, zoom: number }) => void} setViewport - React
  *   Flow's.
  * @param {string | null} [focus] - A node to keep in view.
+ * @param {number} [inset] - Room to keep clear at the canvas's left, for something over it
+ *   (the editor's palette).
  */
-export function frame(flow, el, setViewport, focus = null) {
+export function frame(flow, el, setViewport, focus = null, inset = 0) {
   if (!el || !flow.nodes.length) return;
   const xs = flow.nodes.map((/** @type {any} */ n) => n.x ?? 0);
   const ys = flow.nodes.map((/** @type {any} */ n) => n.y ?? 0);
   const minX = Math.min(...xs);
   const minY = Math.min(...ys);
-  const width = Math.max(...xs) + 260 - minX;
-  const height = Math.max(...ys) + 90 - minY;
+  const width = Math.max(...xs) + CARD_WIDTH.wide - minX;
+  const height = Math.max(...ys) + CARD_HEIGHT - minY;
   const { clientWidth: w, clientHeight: h } = el;
-  const fit = Math.min((w - 160) / width, (h - 120) / height);
-  const zoom = Math.max(0.7, Math.min(1, fit));
-  const x = (w - width * zoom) / 2 - minX * zoom;
+  const margin = 40;
+  // keep clear of the inset only when the flow still fits beside it at half size; in a
+  // narrower canvas, the whole flow in view matters more than what lies over it
+  const clear = width * 0.5 <= w - inset - margin * 2 ? inset : 0;
+  // the width must fit; the height may run on below, but not smaller than 0.7 for it, where
+  // the cards get hard to read
+  const fitWidth = (w - clear - margin * 2) / width;
+  const fitHeight = (h - 120) / height;
+  const zoom = Math.max(0.5, Math.min(1, fitWidth, Math.max(0.7, fitHeight)));
+  // centred in the whole canvas when that keeps it clear of the inset, else in the room beside it
+  let left = (w - width * zoom) / 2;
+  if (clear && left < clear + margin) left = Math.max(clear + margin, clear + (w - clear - width * zoom) / 2);
+  const x = left - minX * zoom;
   let y = (h - height * zoom) / 2 - minY * zoom;
-  if (fit < 0.7) {
+  if (height * zoom > h - 120) {
     y = 56 - minY * zoom;
     const target = flow.nodes.find((/** @type {any} */ n) => n.id === focus);
     if (target) y = Math.min(y, h * 0.45 - (target.y ?? 0) * zoom);
@@ -212,7 +225,7 @@ export function FlowNodeCard({ id, data, selected }) {
       className={cx(
         'group relative rounded-md border bg-panel bg-[linear-gradient(180deg,var(--sheen),transparent_60%)] shadow-[var(--shadow-card)] transition-[border-color,box-shadow,opacity]',
         compact ? 'w-[200px]' : 'w-[260px]',
-        selected ? 'border-accent shadow-[0_0_0_1px_var(--accent),var(--shadow-card)]' : 'border-border hover:border-border-strong',
+        selected ? 'border-accent shadow-[0_0_0_1px_var(--accent),var(--shadow-card)]' : 'border-[var(--card-border)] hover:border-[var(--card-border-hover)]',
         ring,
         state === 'idle' && 'opacity-45',
       )}

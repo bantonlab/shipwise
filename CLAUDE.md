@@ -1,8 +1,9 @@
 # shipwise
 
-Workflows for Claude Code, drawn on a canvas and run on a task. The README has the method and
-the layout; `docs/code-style.md` has the code conventions (plain ESM JavaScript with JSDoc,
-checked by `tsc` in strict mode, Node built-ins only at runtime). Follow both.
+Workflows for Claude Code, drawn on a canvas and run on a task. The README is the pitch
+and links to the guides in `docs/`. `CONTRIBUTING.md` has the layout, and `docs/code-style.md`
+has the code conventions (plain ESM JavaScript with JSDoc, checked by `tsc` in strict mode,
+Node built-ins only at runtime). Follow them.
 
 ## Commands
 

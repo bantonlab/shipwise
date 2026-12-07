@@ -26,6 +26,8 @@ import {
 import { api, cx, messageOf } from '../lib.js';
 
 const PALETTE = ['agent', 'parallel', 'command', 'gate', 'end'];
+/** The room the floating palette takes at the canvas's left (its width and inset), kept clear when framing. */
+const PALETTE_ROOM = 180;
 const DRAG_TYPE = 'application/x-shipwise-node';
 /** How far outside a card a dropped connection still snaps to it, in flow units: none, so only
  * a drop on the card itself counts. */
@@ -272,7 +274,6 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
         setDraft(flow);
         setSaved(JSON.stringify(flow));
         setCheck(found);
-        requestAnimationFrame(() => frame(flow, wrapper.current, setViewport));
       })
       .catch((err) => setError(messageOf(err)));
   }, [name, setViewport]);
@@ -496,7 +497,7 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
     { heading: 'Add here' },
     ...PALETTE.map((kind) => ({ label: KIND_META[kind].label, icon: KIND_META[kind].icon, onSelect: () => addNode(kind, point) })),
     'divider',
-    { label: 'Fit the workflow in view', icon: Maximize, onSelect: () => frame(draft, wrapper.current, setViewport) },
+    { label: 'Fit the workflow in view', icon: Maximize, onSelect: () => frame(draft, wrapper.current, setViewport, null, PALETTE_ROOM) },
   ];
 
   /**
@@ -665,6 +666,9 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
           <ReactFlow
             nodes={nodes}
             edges={edges}
+            // frame the workflow once the canvas is ready: a viewport set before then is
+            // ignored, which left the workflow at the top left
+            onInit={() => frame(draft, wrapper.current, setViewport, null, PALETTE_ROOM)}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             colorMode={dark ? 'dark' : 'light'}

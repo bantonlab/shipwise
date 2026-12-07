@@ -132,7 +132,6 @@ function RunView({ id, dark }) {
   const [picked, setPicked] = useState(/** @type {string | null} */ (null));
   const box = useRef(/** @type {HTMLDivElement | null} */ (null));
   const { setViewport } = useReactFlow();
-  const framed = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -144,13 +143,6 @@ function RunView({ id, dark }) {
     const timer = setInterval(load, 2500);
     return () => { live = false; clearInterval(timer); };
   }, [id]);
-
-  // frame the run once, on the node it's at
-  useEffect(() => {
-    if (!run || framed.current) return;
-    framed.current = true;
-    requestAnimationFrame(() => frame(run.snapshot, box.current, setViewport, run.current));
-  }, [run, setViewport]);
 
   const { nodes, edges } = useMemo(() => {
     if (!run) return { nodes: [], edges: [] };
@@ -199,6 +191,8 @@ function RunView({ id, dark }) {
           <ReactFlow
             nodes={nodes}
             edges={edges}
+            // frame the run once the canvas is ready, on the node it's at
+            onInit={() => frame(run.snapshot, box.current, setViewport, run.current)}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             colorMode={dark ? 'dark' : 'light'}

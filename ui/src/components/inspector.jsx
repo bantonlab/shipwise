@@ -60,8 +60,8 @@ export function TemplateField({ label, hint, value, onChange, placeholders, plac
         <div className="space-y-1.5 rounded-lg border border-border bg-surface p-2.5">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-subtle"><Braces size={12} /> Insert what earlier steps returned</div>
           <div className="grid grid-cols-[minmax(0,7.5rem)_1fr] items-baseline gap-x-3 gap-y-1.5">
-            <div className="border-b border-border pb-1 text-[10.5px] font-semibold uppercase tracking-wide text-subtle">Step</div>
-            <div className="border-b border-border pb-1 text-[10.5px] font-semibold uppercase tracking-wide text-subtle">Its values</div>
+            <div className="border-b border-border pb-1 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Step</div>
+            <div className="border-b border-border pb-1 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Its values</div>
             {placeholders.map((group, index) => (
               <Fragment key={group.group}>
                 {group.later && !placeholders[index - 1]?.later && (
@@ -639,9 +639,6 @@ export function FlowSettings({ flow, update, onDelete, problems }) {
       <Section title="Danger zone">
         <Button variant="danger" size="sm" onClick={onDelete}><Trash2 size={13} /> Delete workflow</Button>
       </Section>
-      <div className="px-5 pb-6">
-        <Badge>{flow.nodes.length} nodes · {flow.edges.length} transitions</Badge>
-      </div>
     </div>
   );
 }

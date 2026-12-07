@@ -3,10 +3,10 @@
  * lit up by where the run has been, with its steps and outputs beside it. Claude Code's own
  * workflow runs are listed too, under their own heading.
  */
-import { Background, BackgroundVariant, Controls, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
-import { Activity, ChevronRight, FileCode2, PlayCircle } from 'lucide-react';
+import { Controls, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
+import { Activity, ChevronRight, FileCode2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EDGE_TYPES, KIND_META, NODE_TYPES, frame, toRfEdges, toRfNodes } from '../components/canvas.jsx';
+import { CanvasGrid, EDGE_TYPES, KIND_META, NODE_TYPES, frame, toRfEdges, toRfNodes } from '../components/canvas.jsx';
 import { Badge, CopyCommand, Empty, Section } from '../components/ui.jsx';
 import { ago, api, between, cx } from '../lib.js';
 
@@ -54,15 +54,15 @@ export function Runs({ id, dark, navigate }) {
   return (
     <div className="flex h-full min-h-0">
       <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-surface">
-        <div className="flex h-14 items-center px-4 text-[13px] font-semibold">Runs</div>
+        <div className="flex h-12 items-center px-4 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Runs</div>
         <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
           {data?.runs.map((run) => (
             <a
               key={run.id}
               href={`#/runs/${run.id}`}
               className={cx(
-                'block rounded-lg px-3 py-2.5 transition-colors',
-                run.id === id ? 'bg-panel shadow-[var(--shadow)] ring-1 ring-border' : 'hover:bg-hover',
+                'block rounded-sm px-3 py-2.5 transition-colors',
+                run.id === id ? 'bg-hover text-foreground shadow-[inset_2px_0_0_var(--accent)]' : 'hover:bg-hover',
               )}
             >
               <div className="flex items-center gap-2">
@@ -84,12 +84,12 @@ export function Runs({ id, dark, navigate }) {
           )}
           {Boolean(data?.workflowRuns.length) && (
             <>
-              <div className="px-3 pb-1 pt-6 text-[11px] font-semibold uppercase tracking-[0.06em] text-subtle">Claude Code workflow runs</div>
+              <div className="px-3 pb-1 pt-6 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Claude Code workflow runs</div>
               {data?.workflowRuns.map((run) => (
                 <a
                   key={run.runId}
                   href={`#/runs/cc:${run.runId}`}
-                  className={cx('block rounded-lg px-3 py-2', `cc:${run.runId}` === id ? 'bg-panel ring-1 ring-border' : 'hover:bg-hover')}
+                  className={cx('block rounded-sm px-3 py-2', `cc:${run.runId}` === id ? 'bg-hover text-foreground shadow-[inset_2px_0_0_var(--accent)]' : 'hover:bg-hover')}
                 >
                   <div className="flex items-center gap-2">
                     <FileCode2 size={13} className="shrink-0 text-subtle" />
@@ -109,7 +109,7 @@ export function Runs({ id, dark, navigate }) {
         )}
         {scriptRun && <ScriptRunView run={scriptRun} />}
         {data && !data.runs.length && !scriptRun && (
-          <Empty icon={<PlayCircle size={20} />} title="Runs show up here">
+          <Empty figure="FIG 0.2" title="Runs show up here">
             Start one by asking Claude Code to <code className="font-mono text-foreground">run &lt;workflow&gt; on &lt;task&gt;</code>.
             You follow it here, step by step; reviews happen in the chat.
           </Empty>
@@ -132,7 +132,6 @@ function RunView({ id, dark }) {
   const [picked, setPicked] = useState(/** @type {string | null} */ (null));
   const box = useRef(/** @type {HTMLDivElement | null} */ (null));
   const { setViewport } = useReactFlow();
-  const framed = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -144,13 +143,6 @@ function RunView({ id, dark }) {
     const timer = setInterval(load, 2500);
     return () => { live = false; clearInterval(timer); };
   }, [id]);
-
-  // frame the run once, on the node it's at
-  useEffect(() => {
-    if (!run || framed.current) return;
-    framed.current = true;
-    requestAnimationFrame(() => frame(run.snapshot, box.current, setViewport, run.current));
-  }, [run, setViewport]);
 
   const { nodes, edges } = useMemo(() => {
     if (!run) return { nodes: [], edges: [] };
@@ -195,10 +187,12 @@ function RunView({ id, dark }) {
           </div>
           {run.session && <CopyCommand text={`claude --resume ${run.session}`} className="w-80 shrink-0" />}
         </header>
-        <div ref={box} className="relative min-h-0 flex-1">
+        <div ref={box} className="canvas-sheet relative min-h-0 flex-1">
           <ReactFlow
             nodes={nodes}
             edges={edges}
+            // frame the run once the canvas is ready, on the node it's at
+            onInit={() => frame(run.snapshot, box.current, setViewport, run.current)}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             colorMode={dark ? 'dark' : 'light'}
@@ -213,7 +207,7 @@ function RunView({ id, dark }) {
             maxZoom={1.5}
             proOptions={{ hideAttribution: true }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="var(--grid)" />
+            <CanvasGrid />
             <Controls showInteractive={false} position="bottom-left" />
           </ReactFlow>
         </div>
@@ -400,7 +394,7 @@ function ScriptRunView({ run }) {
         </div>
         {[...phases].map(([phase, agents]) => (
           <section key={phase} className="space-y-2">
-            <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-subtle">{phase}</h2>
+            <h2 className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">{phase}</h2>
             <div className="divide-y divide-border rounded-xl border border-border bg-panel">
               {agents.map((agent, index) => (
                 <details key={index} className="group px-4 py-3">
@@ -420,7 +414,7 @@ function ScriptRunView({ run }) {
         ))}
         {run.result && (
           <section className="space-y-2">
-            <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-subtle">Result</h2>
+            <h2 className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Result</h2>
             <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl border border-border bg-panel p-4 font-mono text-[12px] leading-relaxed">{run.result}</pre>
           </section>
         )}

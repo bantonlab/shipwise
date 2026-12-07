@@ -2,7 +2,7 @@
  * The Sessions tab: the repo's Claude Code sessions, newest first, with the ones active right
  * now on top and a resume command for each.
  */
-import { GitBranch, MessagesSquare } from 'lucide-react';
+import { GitBranch } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Badge, CopyCommand, Empty } from '../components/ui.jsx';
 import { ago, api } from '../lib.js';
@@ -30,13 +30,13 @@ export function Sessions({ available }) {
 
   if (!available) {
     return (
-      <Empty icon={<MessagesSquare size={20} />} title="No Claude Code sessions yet">
+      <Empty figure="FIG 0.3" title="No Claude Code sessions yet">
         Start Claude Code in this repo, and its sessions show up here.
       </Empty>
     );
   }
   if (sessions && !sessions.length) {
-    return <Empty icon={<MessagesSquare size={20} />} title="No sessions yet">Claude Code sessions in this repo show up here.</Empty>;
+    return <Empty figure="FIG 0.3" title="No sessions yet">Claude Code sessions in this repo show up here.</Empty>;
   }
 
   const active = sessions?.filter((s) => s.active) ?? [];
@@ -67,7 +67,7 @@ export function Sessions({ available }) {
 function SessionList({ title, sessions }) {
   return (
     <section className="space-y-3">
-      <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-subtle">{title}</h2>
+      <h2 className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">{title}</h2>
       <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-panel shadow-[var(--shadow)]">
         {sessions.map((session) => (
           <div key={session.id} className="flex items-center gap-5 px-5 py-4">

@@ -81,7 +81,7 @@ export function ContextMenu({ at, items, onClose }) {
       {items.map((item, index) => {
         if (item === 'divider') return <div key={index} className="my-1 border-t border-border" />;
         if ('heading' in item) {
-          return <div key={index} className="px-2.5 pb-0.5 pt-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-subtle">{item.heading}</div>;
+          return <div key={index} className="px-2.5 pb-0.5 pt-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">{item.heading}</div>;
         }
         const Icon = item.icon;
         return (

@@ -104,7 +104,7 @@
       "kind": "agent",
       "title": "Apply feedback",
       "x": 360,
-      "y": 600,
+      "y": 540,
       "context": "continue",
       "from": "implement",
       "prompt": "The person reviewed your work and asked for changes:\n\n{{review.feedback}}\n\nApply them, following CLAUDE.md and the repo's skills. Don't commit; the next step does."

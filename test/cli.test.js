@@ -38,7 +38,8 @@ test('init installs the commands, starter skills and default workflows, and keep
 test('a teammate gets an empty task list; whoever sets the repo up gets the sample', () => {
   const root = tempRepo();
   cli(root, ['init'], { SHIPWISE_USER: 'alice' });
-  assert.match(fs.readFileSync(path.join(root, 'tasks', 'alice', 'tasks.md'), 'utf8'), /^## Task: Sample/m);
+  const sample = fs.readFileSync(path.join(root, 'tasks', 'alice', 'tasks.md'), 'utf8');
+  assert.match(sample, /^## Task 2: .*\n\n- \[ \]\n\n## Task 1: Sample/m, 'an empty next task sits above the numbered sample');
 
   const bob = cli(root, ['init'], { SHIPWISE_USER: 'Bob Smith' });
   assert.match(bob.out, /Tasks\s+your task list\s+tasks\/bob-smith\/tasks\.md/);

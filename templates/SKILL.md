@@ -35,7 +35,8 @@ format, and the shipwise editor shows runs from it.
      there, look in the other people's folders; if one has it, say whose it is and ask
      whether to take it on (then add its text to their own list as a new task).
    - No task means their newest unfinished task (no `Result:` line).
-   - Anything else is a new task: add it to the top of their list and number it. Expand it
+   - Anything else is a new task: add it to the top of their list and number it, or put it
+     in the empty placeholder at the top if there is one. Expand it
      first: if it names a file or a task elsewhere, read it and use its full text, with the
      path at the top; if it refers to this conversation, write out what it means. Put a short
      title on the heading.
@@ -201,6 +202,10 @@ when it's missing, starting with `# Tasks`.
 
 - **Format.** Newest first. Each task is a `## Task <n>: <title>` heading and everything
   under it, up to the next task. Keep everything before the first task as it is.
+- **Placeholders.** A task with nothing under it but empty `- [ ]` lines is a placeholder for
+  the next task, not a task. "Their newest unfinished task" skips it, and a new task given in
+  words takes its place: keep its number, put the new title on its heading and the task's
+  text under it.
 - **Numbering.** A `## Task: <title>` heading isn't numbered yet. Number unnumbered tasks
   oldest first (from the bottom up), after the highest number in their tasks.md and archive.
 - **A result** goes right under the heading: a blank line, `Result: <first line>`, the other

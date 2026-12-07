@@ -39,7 +39,9 @@ the diff, so never commit.
    each with your best guess:
    - how to run the app and sign in, for `shp-ui-review`
    - the commit message format, if `git log` doesn't make it obvious
-   - the areas that always deserve a person's look
+
+   Don't ask what the person should always review or be asked about: the workflows' gates and
+   the skills decide that, and the person shapes them later.
 3. **Set the models.** In `.shipwise/config.json`, set `"models"` to the models you
    can start a separate agent with, by the names your harness takes (Claude Code: `opus`,
    `sonnet`, `haiku`), keeping the file's other settings. Workflow nodes can name only these,

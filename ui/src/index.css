@@ -4,64 +4,80 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Tokens, shadcn style: every colour comes from here, so light and dark stay in step. */
+/* Tokens: every colour comes from here, so light and dark stay in step. The page is
+   monochrome; the accent marks only what's selected, focused or running, and the status
+   colours only outcomes and states. */
 :root {
-  --background: #ffffff;
-  --surface: #fafafa;
+  --background: #fbfbfb;
+  --surface: #f5f5f6;
   --panel: #ffffff;
-  --foreground: #18181b;
-  --muted: #71717a;
-  --subtle: #a1a1aa;
-  --border: #e9e9ec;
-  --border-strong: #d4d4d8;
-  --hover: #f4f4f5;
+  --foreground: #0a0a0b;
+  --muted: #64646c;
+  --subtle: #9c9ca5;
+  --border: #e6e6e9;
+  --border-strong: #cfcfd5;
+  --hover: #efeff1;
   --raised: #ffffff;
-  --edge: #d4d4d8;
-  --accent: #5e6ad2;
-  --accent-soft: #eef0fc;
+  --edge: #9a9aa3;
+  --accent: #0891b2;
+  --accent-soft: #e5f6f9;
   --accent-fg: #ffffff;
-  --ring: rgba(94, 106, 210, 0.35);
-  --success: #16a34a;
-  --success-soft: #ecfdf3;
-  --warning: #d97706;
-  --warning-soft: #fff7e6;
+  --ring: rgba(8, 145, 178, 0.28);
+  --success: #15803d;
+  --success-soft: #eaf6ee;
+  --warning: #b45309;
+  --warning-soft: #fdf3e6;
   --danger: #dc2626;
-  --danger-soft: #fef2f2;
-  --grid: #e4e4e7;
-  --shadow: 0 1px 2px rgba(16, 16, 20, 0.04), 0 2px 8px rgba(16, 16, 20, 0.04);
-  --shadow-lg: 0 8px 30px rgba(16, 16, 20, 0.08);
+  --danger-soft: #fdeeee;
+  --grid: #ececef;
+  --grid-major: #dfdfe4;
+  --sheen: transparent;
+  --shade: rgba(10, 10, 11, 0.05);
+  --shadow: 0 1px 2px rgba(10, 10, 11, 0.05);
+  --shadow-lg: 0 16px 48px -12px rgba(10, 10, 11, 0.18), 0 0 0 1px rgba(10, 10, 11, 0.03);
+  --shadow-card: 0 1px 2px rgba(10, 10, 11, 0.04), 0 8px 24px -12px rgba(10, 10, 11, 0.12);
   color-scheme: light;
 }
 
 .dark {
-  --background: #0e0e10;
-  --surface: #111113;
-  --panel: #1b1b1f;
-  --foreground: #f0f0f2;
-  --muted: #a1a1aa;
-  --subtle: #86868f;
-  --border: #303038;
-  --border-strong: #45454e;
-  --hover: #26262c;
-  --raised: #34343c;
-  --edge: #64646e;
-  --accent: #7c86ff;
-  --accent-soft: #1f2140;
-  --accent-fg: #ffffff;
-  --ring: rgba(124, 134, 255, 0.4);
-  --success: #4ade80;
-  --success-soft: #0f2a1a;
-  --warning: #fbbf24;
-  --warning-soft: #2e2410;
-  --danger: #f87171;
-  --danger-soft: #2f1414;
-  --grid: #303037;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 10px 40px rgba(0, 0, 0, 0.45);
+  --background: #08080a;
+  --surface: #0b0b0d;
+  --panel: #0f0f12;
+  --foreground: #ededef;
+  --muted: #8d8d96;
+  --subtle: #5e5e68;
+  --border: #1d1d22;
+  --border-strong: #2d2d34;
+  --hover: #16161a;
+  --raised: #1c1c21;
+  --edge: #4b4b54;
+  --accent: #3dd6e8;
+  --accent-soft: rgba(61, 214, 232, 0.1);
+  --accent-fg: #031417;
+  --ring: rgba(61, 214, 232, 0.3);
+  --success: #3ecf8e;
+  --success-soft: rgba(62, 207, 142, 0.1);
+  --warning: #e8b24a;
+  --warning-soft: rgba(232, 178, 74, 0.1);
+  --danger: #f2585d;
+  --danger-soft: rgba(242, 88, 93, 0.1);
+  --grid: #111114;
+  --grid-major: #18181c;
+  --sheen: rgba(255, 255, 255, 0.025);
+  --shade: rgba(0, 0, 0, 0.6);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 24px 64px -12px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 16px 40px -16px rgba(0, 0, 0, 0.9);
   color-scheme: dark;
 }
 
 @theme inline {
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 5px;
+  --radius-2xl: 6px;
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
   --color-background: var(--background);
@@ -91,38 +107,57 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'cv11', 'ss01';
+  font-feature-settings: 'cv11', 'ss01', 'tnum';
+  letter-spacing: -0.005em;
 }
 ::selection { background: var(--ring); }
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* React Flow, in the app's colours */
-.react-flow { --xy-background-color: var(--surface); --xy-edge-stroke: var(--edge);
+.react-flow { --xy-background-color: transparent; --xy-edge-stroke: var(--edge);
   --xy-edge-stroke-selected: var(--accent); --xy-connectionline-stroke: var(--accent);
   --xy-handle-background-color: var(--panel); --xy-handle-border-color: var(--border-strong);
-  --xy-minimap-background-color: var(--panel); --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color: var(--panel);
   --xy-controls-button-background-color-hover: var(--hover); --xy-controls-button-color: var(--muted);
   --xy-controls-button-border-color: var(--border); --xy-attribution-background-color: transparent; }
-.react-flow__controls { box-shadow: var(--shadow); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-.react-flow__handle { width: 9px; height: 9px; border-width: 1.5px; }
+/* the canvas is a drawing sheet under a spotlight: lit from the top, falling off into shade at
+   the edges, with its grid fading out with the light */
+.canvas-sheet {
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 0%, var(--sheen), transparent 70%),
+    var(--surface);
+  isolation: isolate;
+}
+.canvas-sheet .react-flow__background {
+  mask-image: radial-gradient(ellipse 75% 70% at 50% 35%, #000 35%, transparent 100%);
+}
+.canvas-sheet::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -1;
+  background: radial-gradient(ellipse 90% 85% at 50% 30%, transparent 55%, var(--shade) 100%);
+}
+.react-flow__controls { box-shadow: var(--shadow); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
+.react-flow__controls-button { width: 26px; height: 26px; }
+/* connection points are small squares, like a drawing's grips */
+.react-flow__handle { width: 7px; height: 7px; border-width: 1px; border-radius: 1px; }
 /* a card's side points grow in place (by size: React Flow centres them on the edge with a
    percentage transform, which a scale would throw off) and have a wide invisible grab area, so
    they're easy to drag from */
-.react-flow__handle:not(.outcome-handle)::before { content: ''; position: absolute; inset: -10px; border-radius: 9999px; }
-.react-flow__node:hover .react-flow__handle:not(.outcome-handle) { width: 11px; height: 11px; }
+.react-flow__handle:not(.outcome-handle)::before { content: ''; position: absolute; inset: -10px; }
+.react-flow__node:hover .react-flow__handle:not(.outcome-handle) { width: 9px; height: 9px; }
 .react-flow__node .react-flow__handle:not(.outcome-handle):hover {
-  width: 15px; height: 15px; border-color: var(--accent); background-color: var(--accent); cursor: crosshair;
+  width: 11px; height: 11px; border-color: var(--accent); background-color: var(--accent); cursor: crosshair;
 }
-/* each edge is coloured by its outcome (OutcomeEdge sets --edge-color); hover and selection thicken it */
-.react-flow__edge-path { stroke: var(--edge-color, var(--edge)); stroke-width: 1.5; }
-.react-flow__edge:hover .react-flow__edge-path,
-.react-flow__edge.selected .react-flow__edge-path { stroke-width: 2.75; }
+/* lines are hairlines; a loop back (fail, changes) is dashed, like a return path in a drawing.
+   Hover and selection light a line in the accent */
+.react-flow__edge-path { stroke: var(--edge-color, var(--edge)); stroke-width: 1; stroke-dasharray: var(--edge-dash, none); }
+.react-flow__edge:hover .react-flow__edge-path { stroke: var(--foreground); }
+.react-flow__edge.selected .react-flow__edge-path { stroke: var(--accent); stroke-width: 1.5; }
 /* a selected line shows a ring at its arrow end: drag it to point the line elsewhere */
-.react-flow__edge.selected .react-flow__edgeupdater-target { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; cursor: grab; }
+.react-flow__edge.selected .react-flow__edgeupdater-target { fill: var(--panel); stroke: var(--accent); stroke-width: 1; cursor: grab; }
 /* connection points show on a hovered card, or while connecting; arrowheads show direction */
 .react-flow__handle { opacity: 0; transition: opacity .15s, width .12s, height .12s, border-color .12s, background-color .12s; }
 .react-flow__node:hover .react-flow__handle,
@@ -132,30 +167,29 @@ body {
    dragged to make that edge */
 .react-flow__handle.outcome-handle {
   position: static; transform: none; width: auto; height: auto; min-width: 0; min-height: 0;
-  opacity: 1; padding: 0 7px; border-radius: 9999px; border: 1px solid var(--border-strong);
-  background: var(--panel); color: var(--muted); font-size: 10.5px; font-weight: 500; line-height: 16px;
+  padding: 0 6px; border-radius: 2px; border: 1px solid var(--border-strong);
+  background: var(--panel); color: var(--muted); font-family: var(--font-mono); font-size: 9.5px;
+  font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; line-height: 15px;
   cursor: crosshair; box-shadow: var(--shadow); opacity: 0;
 }
 .react-flow__node:hover .react-flow__handle.outcome-handle,
 .react-flow__node.selected .react-flow__handle.outcome-handle { opacity: 1; }
-.react-flow__handle.outcome-handle:hover { transform: none; }
-.react-flow__handle.outcome-pass, .react-flow__handle.outcome-approved {
-  color: var(--success); background: var(--success-soft); border-color: color-mix(in srgb, var(--success) 30%, transparent);
+.react-flow__handle.outcome-handle:hover { transform: none; border-color: var(--accent); color: var(--foreground); }
+.react-flow__handle.outcome-handle::before {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 5px; vertical-align: 1px;
+  border-radius: 9999px; background: var(--subtle);
 }
-.react-flow__handle.outcome-fail {
-  color: var(--danger); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 30%, transparent);
-}
-.react-flow__handle.outcome-changes {
-  color: var(--warning); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 35%, transparent);
-}
+.react-flow__handle.outcome-pass::before, .react-flow__handle.outcome-approved::before { background: var(--success); }
+.react-flow__handle.outcome-fail::before { background: var(--danger); }
+.react-flow__handle.outcome-changes::before { background: var(--warning); }
 /* labels sit above the cards, so a short edge's label is never hidden under one */
 .react-flow__edgelabel-renderer { z-index: 5; }
 .react-flow__attribution { display: none; }
 
-@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 var(--ring); } 70% { box-shadow: 0 0 0 8px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 var(--ring); } 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 .pulse-ring { animation: pulse-ring 1.8s ease-out infinite; }
 @keyframes dash { to { stroke-dashoffset: -16; } }
-.edge-live .react-flow__edge-path { stroke: var(--accent); stroke-dasharray: 5 3; animation: dash .8s linear infinite; }
+.edge-live .react-flow__edge-path { stroke: var(--accent); stroke-width: 1.25; stroke-dasharray: 4 4; animation: dash .8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .pulse-ring, .edge-live .react-flow__edge-path { animation: none; } }
 
 /* the select's chevron, as a background so it needs no extra markup */

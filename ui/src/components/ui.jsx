@@ -1,6 +1,6 @@
 /**
- * The page's building blocks, in the style of shadcn/ui: quiet surfaces, hairline borders,
- * one accent colour, and room to breathe.
+ * The page's building blocks: monochrome surfaces, hairline borders, tight corners, and one
+ * accent colour kept for what's selected, focused or running.
  */
 import { Check, Copy } from 'lucide-react';
 import { useState } from 'react';
@@ -16,15 +16,15 @@ import { cx } from '../lib.js';
  */
 export function Button({ variant = 'secondary', size = 'md', className, children, ...rest }) {
   const variants = {
-    primary: 'bg-accent text-accent-fg hover:opacity-90 shadow-sm border border-transparent',
-    secondary: 'bg-panel text-foreground border border-border hover:bg-hover shadow-[var(--shadow)]',
+    primary: 'bg-foreground text-background hover:opacity-85 border border-transparent',
+    secondary: 'bg-panel text-foreground border border-border hover:border-border-strong hover:bg-hover',
     ghost: 'text-muted hover:text-foreground hover:bg-hover border border-transparent',
     danger: 'text-danger hover:bg-danger-soft border border-transparent',
   };
   const sizes = {
-    sm: 'h-7 px-2.5 text-[12.5px] gap-1.5 rounded-md',
-    md: 'h-8 px-3 text-[13px] gap-2 rounded-lg',
-    icon: 'h-8 w-8 justify-center rounded-lg',
+    sm: 'h-7 px-2.5 text-[12px] gap-1.5 rounded-md',
+    md: 'h-8 px-3 text-[12.5px] gap-2 rounded-md',
+    icon: 'h-7 w-7 justify-center rounded-md',
   };
 
   return (
@@ -42,9 +42,9 @@ export function Button({ variant = 'secondary', size = 'md', className, children
   );
 }
 
-const FIELD = 'w-full rounded-lg border border-border bg-background px-3 text-[13px] text-foreground '
+const FIELD = 'w-full rounded-md border border-border bg-background px-2.5 text-[12.5px] text-foreground '
   + 'placeholder:text-subtle transition-colors hover:border-border-strong '
-  + 'focus:outline-none focus:border-accent focus:ring-3 focus:ring-[var(--ring)]';
+  + 'focus:outline-none focus:border-accent focus:ring-2 focus:ring-[var(--ring)]';
 
 /**
  * A one-line text input.
@@ -95,12 +95,12 @@ export function Select({ className, children, ...rest }) {
 export function Field({ label, hint, aside, children }) {
   return (
     <label className="block space-y-1.5">
-      <span className="flex items-center justify-between text-[12px] font-medium text-muted">
+      <span className="flex items-center justify-between text-[11.5px] font-medium text-muted">
         {label}
         {aside}
       </span>
       {children}
-      {hint && <span className="block text-[12px] leading-snug text-subtle">{hint}</span>}
+      {hint && <span className="block text-[11.5px] leading-snug text-subtle">{hint}</span>}
     </label>
   );
 }
@@ -117,15 +117,15 @@ export function Field({ label, hint, aside, children }) {
  */
 export function Badge({ tone = 'neutral', dot, className, children }) {
   const tones = {
-    neutral: 'bg-hover text-muted',
-    accent: 'bg-accent-soft text-accent',
-    success: 'bg-success-soft text-success',
-    warning: 'bg-warning-soft text-warning',
-    danger: 'bg-danger-soft text-danger',
+    neutral: 'text-muted',
+    accent: 'text-accent',
+    success: 'text-success',
+    warning: 'text-warning',
+    danger: 'text-danger',
   };
 
   return (
-    <span className={cx('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-medium', tones[tone], className)}>
+    <span className={cx('inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border border-border px-1.5 py-px font-mono text-[10.5px] font-medium uppercase tracking-[0.06em]', tones[tone], className)}>
       {dot && <span className="size-1.5 rounded-full bg-current" />}
       {children}
     </span>
@@ -143,7 +143,7 @@ export function Badge({ tone = 'neutral', dot, className, children }) {
  */
 export function Segmented({ options, value, onChange }) {
   return (
-    <div className="flex rounded-lg bg-hover p-0.5" role="radiogroup">
+    <div className="flex rounded-md border border-border bg-background p-0.5" role="radiogroup">
       {options.map((option) => (
         <button
           key={option.value}
@@ -153,8 +153,8 @@ export function Segmented({ options, value, onChange }) {
           title={option.title}
           onClick={() => onChange(option.value)}
           className={cx(
-            'flex-1 h-7 rounded-md text-[12.5px] font-medium transition-all cursor-pointer',
-            value === option.value ? 'bg-raised text-foreground shadow-[var(--shadow)]' : 'text-muted hover:text-foreground',
+            'flex-1 h-6 rounded-sm text-[12px] font-medium transition-all cursor-pointer',
+            value === option.value ? 'bg-raised text-foreground shadow-[var(--shadow)] ring-1 ring-border-strong' : 'text-muted hover:text-foreground',
           )}
         >
           {option.label}
@@ -190,13 +190,14 @@ export function CopyCommand({ text, copy, className }) {
   };
 
   return (
-    <div className={cx('group flex items-center gap-2 rounded-lg border border-border bg-surface pl-3 pr-1 h-8 min-w-0', className)}>
-      <code className="flex-1 truncate font-mono text-[12px] text-foreground select-all">{text}</code>
+    <div className={cx('group flex items-center gap-2 rounded-md border border-border bg-background pl-2.5 pr-0.5 h-8 min-w-0', className)}>
+      <span className="font-mono text-[11.5px] text-subtle select-none">$</span>
+      <code className="flex-1 truncate font-mono text-[11.5px] text-foreground select-all">{text}</code>
       <button
         type="button"
         onClick={onCopy}
         title={copy && copy !== text ? `Copy: ${copy}` : 'Copy'}
-        className="grid size-6 shrink-0 place-items-center rounded-md text-muted hover:bg-hover hover:text-foreground cursor-pointer"
+        className="grid size-7 shrink-0 place-items-center rounded-sm text-muted hover:bg-hover hover:text-foreground cursor-pointer"
       >
         {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
       </button>
@@ -205,21 +206,83 @@ export function CopyCommand({ text, copy, className }) {
 }
 
 /**
- * A blank state: an icon, a line, and what to do.
+ * A blank state: a line drawing (or an icon, for an error), a line, and what to do.
  *
  * @param {object} props - Its props.
- * @param {import('react').ReactNode} props.icon - The icon.
+ * @param {import('react').ReactNode} [props.icon] - An icon, shown instead of the drawing.
+ * @param {string} [props.figure] - The drawing's caption, such as "FIG 0.1".
  * @param {string} props.title - The line.
  * @param {import('react').ReactNode} [props.children] - What to do.
  * @returns {import('react').ReactNode} The blank state.
  */
-export function Empty({ icon, title, children }) {
+export function Empty({ icon, figure = 'FIG 0.1', title, children }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 p-10 text-center">
-      <div className="grid size-11 place-items-center rounded-xl border border-border bg-panel text-muted shadow-[var(--shadow)]">{icon}</div>
-      <div className="text-[14px] font-medium">{title}</div>
-      {children && <div className="max-w-sm text-[13px] leading-relaxed text-muted">{children}</div>}
+    <div className="flex h-full flex-col items-center justify-center gap-4 p-10 text-center">
+      {icon
+        ? <div className="grid size-10 place-items-center rounded-md border border-border bg-panel text-muted">{icon}</div>
+        : (
+          <div className="relative">
+            <span className="absolute -left-10 top-0 font-mono text-[10px] tracking-[0.12em] text-subtle">{figure}</span>
+            <IsoStack />
+          </div>
+        )}
+      <div className="text-[15px] font-medium tracking-tight">{title}</div>
+      {children && <div className="max-w-sm text-[12.5px] leading-relaxed text-muted">{children}</div>}
     </div>
+  );
+}
+
+/**
+ * A drawing of a workflow as stacked plates in isometric, in hairlines: the steps below, and
+ * on top a small graph of three nodes.
+ *
+ * @returns {import('react').ReactNode} The drawing.
+ */
+export function IsoStack() {
+  const [cx, w, h, t] = [110, 78, 45, 7];
+  /**
+   * One plate: its top face and the two faces in front, filled so the plates above hide it.
+   *
+   * @param {number} y - The middle of its top face.
+   * @param {boolean} top - Whether it's the top plate, drawn brighter.
+   * @returns {import('react').ReactNode} The plate.
+   */
+  const plate = (y, top) => (
+    <g key={y} stroke={top ? 'var(--muted)' : 'var(--edge)'} fill="var(--surface)">
+      <path d={`M ${cx - w},${y} L ${cx},${y + h} L ${cx + w},${y} L ${cx + w},${y + t} L ${cx},${y + h + t} L ${cx - w},${y + t} Z`} />
+      <path d={`M ${cx},${y + h} L ${cx},${y + h + t}`} />
+      <path d={`M ${cx},${y - h} L ${cx + w},${y} L ${cx},${y + h} L ${cx - w},${y} Z`} />
+    </g>
+  );
+  const levels = [118, 104, 90, 76, 52];
+  /**
+   * A point of the top plate's face, from where it is in the face's own plane.
+   *
+   * @param {number} u - How far along the face's right edge, from 0 to 1.
+   * @param {number} v - How far along its left edge, from 0 to 1.
+   * @returns {number[]} The point's x and y in the drawing.
+   */
+  const at = (u, v) => [cx + (u - v) * w, 52 + (u + v - 1) * h];
+  const nodes = [[0.3, 0.3], [0.62, 0.38], [0.5, 0.7]].map(([u, v]) => at(u, v));
+
+  return (
+    <svg width="220" height="180" viewBox="0 0 220 180" fill="none" strokeWidth="0.75" aria-hidden="true">
+      {levels.map((y, index) => plate(y, index === levels.length - 1))}
+      <path d={`M ${cx - w},${52 + t} L ${cx - w},${118}`} stroke="var(--edge)" strokeDasharray="2 3" />
+      <path d={`M ${cx + w},${52 + t} L ${cx + w},${118}`} stroke="var(--edge)" strokeDasharray="2 3" />
+      <g stroke="var(--muted)">
+        <path d={`M ${nodes[0][0]},${nodes[0][1]} L ${nodes[1][0]},${nodes[1][1]} L ${nodes[2][0]},${nodes[2][1]}`} />
+        <path d={`M ${nodes[0][0]},${nodes[0][1]} L ${nodes[2][0]},${nodes[2][1]}`} strokeDasharray="2 2" />
+      </g>
+      {nodes.map(([x, y], index) => (
+        <path
+          key={index}
+          d={`M ${x},${y - 5} L ${x + 9},${y} L ${x},${y + 5} L ${x - 9},${y} Z`}
+          fill="var(--surface)"
+          stroke={index === 1 ? 'var(--accent)' : 'var(--foreground)'}
+        />
+      ))}
+    </svg>
   );
 }
 
@@ -236,7 +299,7 @@ export function Section({ title, aside, children }) {
   return (
     <section className="space-y-3 border-t border-border px-5 py-5 first:border-t-0">
       <div className="flex items-center justify-between">
-        <h3 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-subtle">{title}</h3>
+        <h3 className="font-mono text-[10.5px] font-medium uppercase tracking-[0.12em] text-subtle">{title}</h3>
         {aside}
       </div>
       {children}

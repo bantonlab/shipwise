@@ -13,7 +13,9 @@ import { cx } from '../lib.js';
 
 // @xyflow/react exports a Handle type as well as the component; TypeScript picks the type for
 // a named import in JavaScript, so the components come from the namespace
-const { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, useUpdateNodeInternals } = xyflow;
+const {
+  Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getSmoothStepPath, useUpdateNodeInternals,
+} = xyflow;
 /**
  * A handle's props, as this file uses them.
  *
@@ -35,21 +37,24 @@ const CARD_WIDTH = { wide: 260, compact: 200 };
 /** About how tall a card is, for keeping lines out from behind cards. */
 const CARD_HEIGHT = 90;
 
+/** A kind's icon box: the same for every kind, so the page stays monochrome. */
+const TILE = 'border border-border bg-background text-muted';
+
 /**
  * How each node kind looks.
  *
  * @type {Record<string, { label: string, icon: any, tile: string }>}
  */
 export const KIND_META = {
-  start: { label: 'Start', icon: Play, tile: 'bg-zinc-100 text-zinc-600 dark:bg-white/8 dark:text-zinc-300' },
-  agent: { label: 'Agent', icon: Bot, tile: 'bg-accent-soft text-accent' },
-  parallel: { label: 'Parallel', icon: Layers, tile: 'bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300' },
-  command: { label: 'Command', icon: SquareTerminal, tile: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300' },
-  gate: { label: 'Your review', icon: Hand, tile: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300' },
-  end: { label: 'End', icon: Flag, tile: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300' },
+  start: { label: 'Start', icon: Play, tile: TILE },
+  agent: { label: 'Agent', icon: Bot, tile: TILE },
+  parallel: { label: 'Parallel', icon: Layers, tile: TILE },
+  command: { label: 'Command', icon: SquareTerminal, tile: TILE },
+  gate: { label: 'Your review', icon: Hand, tile: TILE },
+  end: { label: 'End', icon: Flag, tile: TILE },
 };
 
-/** The colour of each edge outcome's line and arrow. */
+/** The colour of each edge outcome's dot, on its label; the lines themselves stay neutral. */
 const OUTCOME_COLOR = /** @type {Record<string, string>} */ ({
   pass: 'var(--success)',
   approved: 'var(--success)',
@@ -57,13 +62,8 @@ const OUTCOME_COLOR = /** @type {Record<string, string>} */ ({
   changes: 'var(--warning)',
 });
 
-/** The colour of each edge outcome's label. */
-const OUTCOME_TONE = /** @type {Record<string, string>} */ ({
-  pass: 'text-success bg-success-soft border-success/25',
-  approved: 'text-success bg-success-soft border-success/25',
-  fail: 'text-danger bg-danger-soft border-danger/25',
-  changes: 'text-warning bg-warning-soft border-warning/30',
-});
+/** Outcomes that loop back for another try: their lines are dashed. */
+const RETRY = new Set(['fail', 'changes']);
 
 /**
  * What a node card says under its title.
@@ -73,7 +73,7 @@ const OUTCOME_TONE = /** @type {Record<string, string>} */ ({
  * @returns {import('react').ReactNode} The lines.
  */
 function details(node, byId) {
-  const chip = 'inline-flex items-center rounded-md border border-border bg-surface px-1.5 py-px text-[11px] text-muted';
+  const chip = 'inline-flex items-center rounded-sm border border-border px-1.5 py-px font-mono text-[10.5px] text-muted';
   switch (node.kind) {
     case 'agent': {
       const context = node.context ?? 'fresh';
@@ -82,7 +82,7 @@ function details(node, byId) {
         : context === 'handoff' ? 'Fresh, with handoff' : 'Fresh context';
       return (
         <div className="flex flex-wrap gap-1">
-          <span className={cx(chip, context === 'continue' && 'border-accent/30 text-accent bg-accent-soft')}>{label}</span>
+          <span className={cx(chip, context === 'continue' && 'border-accent/30 text-accent')}>{label}</span>
           {skillsOf(node).map((skill) => <span key={skill} className={chip}>{skill}</span>)}
           {node.decides && <span className={chip}>pass/fail</span>}
         </div>
@@ -98,11 +98,11 @@ function details(node, byId) {
       );
     }
     case 'command':
-      return <code className="block truncate font-mono text-[11.5px] text-muted">{node.run || 'no command yet'}</code>;
+      return <code className="block truncate font-mono text-[11px] text-muted"><span className="text-subtle">$ </span>{node.run || 'no command yet'}</code>;
     case 'gate':
-      return <p className="line-clamp-2 text-[12px] leading-snug text-muted">{withChips(firstLine(node.question)) || 'No question yet'}</p>;
+      return <p className="line-clamp-2 text-[11.5px] leading-snug text-muted">{withChips(firstLine(node.question)) || 'No question yet'}</p>;
     case 'start':
-      return <p className="text-[12px] text-muted">The task the run is given</p>;
+      return <p className="text-[11.5px] text-muted">The task the run is given</p>;
     default:
       return null;
   }
@@ -128,7 +128,7 @@ export function withChips(text) {
   return text.split(/(\{\{\s*[\w.]+\s*\}\})/).filter(Boolean).map((piece, index) => {
     const name = piece.match(/^\{\{\s*([\w.]+)\s*\}\}$/)?.[1];
     return name
-      ? <span key={index} className="mx-px rounded bg-accent-soft px-1 font-mono text-[10.5px] text-accent">{name}</span>
+      ? <span key={index} className="mx-px rounded-sm border border-accent/30 px-1 font-mono text-[10px] text-accent">{name}</span>
       : piece;
   });
 }
@@ -173,11 +173,11 @@ export function frame(flow, el, setViewport, focus = null) {
  * @returns {import('react').ReactNode} The icon.
  */
 function StateIcon({ state }) {
-  if (state === 'done') return <CheckCircle2 size={15} className="text-success" />;
-  if (state === 'running') return <Loader2 size={15} className="animate-spin text-accent" />;
-  if (state === 'waiting') return <CircleDot size={15} className="text-warning" />;
-  if (state === 'stuck') return <CircleAlert size={15} className="text-danger" />;
-  return <Circle size={15} className="text-subtle" />;
+  if (state === 'done') return <CheckCircle2 size={13} className="text-success" />;
+  if (state === 'running') return <Loader2 size={13} className="animate-spin text-accent" />;
+  if (state === 'waiting') return <CircleDot size={13} className="text-warning" />;
+  if (state === 'stuck') return <CircleAlert size={13} className="text-danger" />;
+  return <Circle size={13} className="text-subtle" />;
 }
 
 /**
@@ -202,44 +202,38 @@ export function FlowNodeCard({ id, data, selected }) {
   const compact = node.kind === 'start' || node.kind === 'end';
   const ring = {
     running: 'border-accent pulse-ring',
-    waiting: 'border-warning',
-    stuck: 'border-danger',
-    done: 'border-success/50',
+    waiting: 'border-warning/70',
+    stuck: 'border-danger/70',
+    done: 'border-border-strong',
   }[/** @type {string} */ (state)] ?? '';
 
   return (
     <div
       className={cx(
-        'group relative rounded-xl border bg-panel shadow-[var(--shadow)] transition-all',
+        'group relative rounded-md border bg-panel bg-[linear-gradient(180deg,var(--sheen),transparent_60%)] shadow-[var(--shadow-card)] transition-[border-color,box-shadow,opacity]',
         compact ? 'w-[200px]' : 'w-[260px]',
-        selected ? 'border-accent ring-3 ring-[var(--ring)]' : 'border-border hover:border-border-strong',
+        selected ? 'border-accent shadow-[0_0_0_1px_var(--accent),var(--shadow-card)]' : 'border-border hover:border-border-strong',
         ring,
-        state === 'idle' && 'opacity-55',
+        state === 'idle' && 'opacity-45',
       )}
     >
       {/* one point per side, used both ways (the canvas connects loosely); edges pick the side
           that faces where they go, and their arrowheads show the direction */}
       {SIDES.map((side) => <Handle key={side} type="source" id={side} position={side} />)}
-      <div className="flex items-start gap-3 p-3.5">
-        <div className={cx('grid size-8 shrink-0 place-items-center rounded-lg', meta.tile)}>
-          <Icon size={16} strokeWidth={2} />
-        </div>
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13.5px] font-semibold leading-tight">{node.title || node.id}</div>
-              <div className="text-[11px] text-subtle">{meta.label}</div>
-            </div>
-            {state && <StateIcon state={state} />}
-            {!state && problems > 0 && (
-              <span className="size-2 rounded-full bg-danger" title={`${problems} problem${problems === 1 ? '' : 's'}`} />
-            )}
-          </div>
-          {details(node, byId)}
-        </div>
+      <div className="flex items-center gap-2 border-b border-border px-3 py-1.5">
+        <Icon size={11} strokeWidth={2} className={selected ? 'text-accent' : 'text-subtle'} />
+        <span className="flex-1 truncate font-mono text-[9.5px] font-medium uppercase tracking-[0.14em] text-subtle">{meta.label}</span>
+        {state && <StateIcon state={state} />}
+        {!state && problems > 0 && (
+          <span className="size-1.5 rounded-full bg-danger" title={`${problems} problem${problems === 1 ? '' : 's'}`} />
+        )}
+      </div>
+      <div className="space-y-2 px-3 pb-3 pt-2.5">
+        <div className="truncate text-[13px] font-medium leading-tight tracking-tight">{node.title || node.id}</div>
+        {details(node, byId)}
       </div>
       {branches?.length > 0 && (
-        <div className="absolute -bottom-2.5 right-3 flex gap-1">
+        <div className="absolute -bottom-2 right-3 flex gap-1">
           {branches.map((/** @type {string} */ outcome) => (
             <Handle
               key={outcome}
@@ -255,7 +249,7 @@ export function FlowNodeCard({ id, data, selected }) {
         </div>
       )}
       {visits > 1 && (
-        <span className="absolute -right-2 -top-2 rounded-full border border-border bg-panel px-1.5 text-[10.5px] font-semibold text-muted shadow-[var(--shadow)]">
+        <span className="absolute -right-2 -top-2 rounded-sm border border-border-strong bg-panel px-1 font-mono text-[10px] text-foreground">
           ×{visits}
         </span>
       )}
@@ -304,7 +298,7 @@ function labelAt(side, x, y) {
  * @returns {string} The SVG path.
  */
 function climbPath(sx, sy, cx, tx, ty) {
-  const r = Math.min(14, Math.abs(cx - sx), Math.abs(tx - cx), Math.abs(ty - sy) / 2);
+  const r = Math.min(6, Math.abs(cx - sx), Math.abs(tx - cx), Math.abs(ty - sy) / 2);
   const out = Math.sign(cx - sx) || 1;
   const over = Math.sign(tx - cx) || 1;
   const up = Math.sign(ty - sy) || 1;
@@ -342,15 +336,15 @@ export function OutcomeEdge(props) {
     ? [climbPath(sx, sy, climbX, tx, ty)]
     : getSmoothStepPath({
       sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, sourcePosition, targetPosition,
-      borderRadius: Math.max(0, Math.min(14, gap / 4)),
+      borderRadius: Math.max(0, Math.min(6, gap / 4)),
       offset: Math.max(0, Math.min(data?.offset ?? 24, gap / 2)),
     });
   // a climbing line is labelled on its long leg into the target, clear of the climb
   const labelTransform = climbX !== undefined
     ? labelAt(tx > climbX ? 'right' : 'left', climbX, ty)
     : labelAt(data?.side ?? 'bottom', sx, sy);
-  const label = on === 'next' ? null : `${on}${data?.max ? ` · max ${data.max}` : ''}`;
-  const color = OUTCOME_COLOR[on];
+  const label = on === 'next' ? null : `${on}${data?.max ? ` ×${data.max}` : ''}`;
+  const dot = OUTCOME_COLOR[on];
 
   return (
     <>
@@ -359,22 +353,39 @@ export function OutcomeEdge(props) {
         path={path}
         markerEnd={markerEnd}
         interactionWidth={16}
-        style={{ ...style, ...(color ? { '--edge-color': color } : {}) }}
+        style={{ ...style, ...(RETRY.has(on) ? { '--edge-dash': '4 3' } : {}) }}
       />
       {(label || selected) && (
         <EdgeLabelRenderer>
           <div
             className={cx(
-              'nodrag nopan pointer-events-auto absolute whitespace-nowrap rounded-full border px-2 py-px text-[11px] font-medium shadow-[var(--shadow)]',
-              OUTCOME_TONE[on] ?? 'text-muted bg-panel border-border',
-              selected && 'ring-3 ring-[var(--ring)]',
+              'nodrag nopan pointer-events-auto absolute flex items-center gap-1 whitespace-nowrap rounded-sm border bg-panel px-1.5 font-mono text-[9.5px] font-medium uppercase leading-[16px] tracking-[0.04em] text-muted',
+              selected ? 'border-accent text-foreground' : 'border-border',
             )}
             style={{ transform: labelTransform, opacity: style?.opacity }}
+            title={data?.max ? `On ${on}, at most ${data.max} times` : undefined}
           >
+            {dot && <span className="size-[5px] rounded-full" style={{ background: dot }} />}
             {label ?? 'next'}
           </div>
         </EdgeLabelRenderer>
       )}
+    </>
+  );
+}
+
+/**
+ * The canvas's grid, as on a drawing sheet: fine lines, and every fifth a little stronger.
+ * Put it in a box with the canvas-sheet class, which lights it from the top and fades it out
+ * at the edges.
+ *
+ * @returns {import('react').ReactNode} The grid.
+ */
+export function CanvasGrid() {
+  return (
+    <>
+      <Background id="minor" variant={BackgroundVariant.Lines} gap={20} lineWidth={0.5} color="var(--grid)" />
+      <Background id="major" variant={BackgroundVariant.Lines} gap={100} lineWidth={0.5} color="var(--grid-major)" />
     </>
   );
 }
@@ -540,9 +551,7 @@ export function toRfEdges(flow, extra = () => ({})) {
     targetHandle: into,
     type: 'outcome',
     data: { on: edge.on, max: edge.max, side: out, shiftOut, shiftIn, offset: 24 + lane * 18, climbX },
-    markerEnd: {
-      type: 'arrowclosed', width: 16, height: 16, color: OUTCOME_COLOR[edge.on] ?? 'var(--edge)',
-    },
+    markerEnd: { type: 'arrowclosed', width: 12, height: 12, color: 'var(--edge)' },
     ...extra(edge),
   }));
 }

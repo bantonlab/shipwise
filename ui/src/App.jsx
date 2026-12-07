@@ -3,7 +3,7 @@
  * Routes live in the URL's hash (#/workflows/build, #/runs/<id>, #/sessions), so a reload or a
  * shared link opens the same view.
  */
-import { GitBranch, Monitor, Moon, Sun } from 'lucide-react';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Runs } from './pages/Runs.jsx';
 import { Sessions } from './pages/Sessions.jsx';
@@ -85,6 +85,23 @@ function useTheme() {
 }
 
 /**
+ * shipwise's mark: three steps and the lines between them, drawn in hairlines, the last one
+ * lit in the accent.
+ *
+ * @returns {import('react').ReactNode} The mark.
+ */
+function Mark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <rect x="0.5" y="0.5" width="17" height="17" rx="2" stroke="var(--border-strong)" />
+      <path d="M5 5.5 H9 V12.5 H13" stroke="var(--muted)" />
+      <rect x="3" y="3.5" width="4" height="4" fill="var(--background)" stroke="var(--foreground)" />
+      <rect x="11" y="10.5" width="4" height="4" fill="var(--accent)" stroke="var(--accent)" />
+    </svg>
+  );
+}
+
+/**
  * The page.
  *
  * @returns {import('react').ReactNode} The app.
@@ -126,38 +143,36 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-6 border-b border-border bg-background px-4">
+      <header className="flex h-11 shrink-0 items-stretch gap-8 border-b border-border bg-background px-4">
         <div className="flex items-center gap-2.5">
-          <div className="grid size-6 place-items-center rounded-md bg-accent text-accent-fg">
-            <GitBranch size={13} strokeWidth={2.5} />
-          </div>
-          <span className="text-[13.5px] font-semibold tracking-tight">shipwise</span>
+          <Mark />
+          <span className="text-[13px] font-medium tracking-tight">shipwise</span>
           {meta && <span className="text-[13px] text-subtle">/</span>}
-          {meta && <span className="text-[13px] text-muted" title={meta.root}>{meta.repo}</span>}
+          {meta && <span className="font-mono text-[11.5px] text-muted" title={meta.root}>{meta.repo}</span>}
         </div>
-        <nav className="flex items-center gap-1">
+        <nav className="flex items-stretch gap-5">
           {TABS.map((each) => (
             <a
               key={each.id}
               href={`#/${each.id}`}
               className={cx(
-                'rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors',
-                tab === each.id ? 'bg-hover text-foreground' : 'text-muted hover:text-foreground',
+                '-mb-px flex items-center border-b text-[12.5px] transition-colors',
+                tab === each.id ? 'border-foreground text-foreground' : 'border-transparent text-muted hover:text-foreground',
               )}
             >
               {each.label}
             </a>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-2">
-          {meta?.version && <span className="text-[12px] text-subtle">v{meta.version}</span>}
+        <div className="ml-auto flex items-center gap-3">
+          {meta?.version && <span className="font-mono text-[10.5px] tracking-[0.06em] text-subtle">v{meta.version}</span>}
           <button
             type="button"
             onClick={cycle}
             title={`Theme: ${theme}. Click to change.`}
-            className="grid size-8 place-items-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-foreground cursor-pointer"
+            className="grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-foreground cursor-pointer"
           >
-            <ThemeIcon size={15} />
+            <ThemeIcon size={14} />
           </button>
         </div>
       </header>

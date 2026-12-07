@@ -6,14 +6,16 @@
  * you can do there.
  */
 import {
-  Background, BackgroundVariant, ConnectionMode, Controls, MiniMap, ReactFlow, ReactFlowProvider, getBezierPath,
+  ConnectionMode, Controls, ReactFlow, ReactFlowProvider, getBezierPath,
   useEdgesState, useNodes, useNodesState, useReactFlow,
 } from '@xyflow/react';
 import {
-  AlertTriangle, Check, CheckCircle2, Copy, CornerDownRight, FileCode2, GitBranch, Maximize, Plus, Save, Trash2, Workflow,
+  AlertTriangle, Check, CheckCircle2, Copy, CornerDownRight, FileCode2, Maximize, Plus, Save, Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EDGE_TYPES, KIND_META, NODE_TYPES, frame, toRfEdges, toRfNodes } from '../components/canvas.jsx';
+import {
+  CanvasGrid, EDGE_TYPES, KIND_META, NODE_TYPES, frame, toRfEdges, toRfNodes,
+} from '../components/canvas.jsx';
 import { ContextMenu } from '../components/context-menu.jsx';
 import { EdgeInspector, FlowSettings, NodeInspector } from '../components/inspector.jsx';
 import { Button, CopyCommand, Empty, Input, Textarea } from '../components/ui.jsx';
@@ -114,8 +116,8 @@ export function Workflows({ name, catalog, skills, navigate, dark }) {
   return (
     <div className="flex h-full min-h-0">
       <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-surface">
-        <div className="flex h-14 items-center justify-between px-4">
-          <span className="text-[13px] font-semibold">Workflows</span>
+        <div className="flex h-12 items-center justify-between pl-4 pr-2">
+          <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Workflows</span>
           <Button size="icon" variant="ghost" title="New workflow" onClick={() => setCreating(true)}><Plus size={16} /></Button>
         </div>
         <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
@@ -131,21 +133,23 @@ export function Workflows({ name, catalog, skills, navigate, dark }) {
               }}
             />
           )}
-          {list?.flows.map((flow) => (
+          {list?.flows.map((flow, index) => (
             <a
               key={flow.name}
               href={`#/workflows/${flow.name}`}
               className={cx(
-                'group flex items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors',
-                flow.name === name ? 'bg-panel shadow-[var(--shadow)] ring-1 ring-border' : 'hover:bg-hover',
+                'group flex items-start gap-3 rounded-sm px-2.5 py-2 transition-colors',
+                flow.name === name ? 'bg-hover text-foreground shadow-[inset_2px_0_0_var(--accent)]' : 'hover:bg-hover',
               )}
             >
-              <GitBranch size={15} className={flow.name === name ? 'text-accent' : 'text-subtle'} />
+              <span className={cx('pt-px font-mono text-[10px] tabular-nums', flow.name === name ? 'text-accent' : 'text-subtle')}>
+                {String(index + 1).padStart(2, '0')}
+              </span>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium">{flow.name}</div>
-                <div className="truncate text-[11.5px] text-subtle">{flow.description}</div>
+                <div className="truncate text-[12.5px] font-medium leading-tight">{flow.name}</div>
+                <div className="mt-0.5 truncate text-[11.5px] text-subtle">{flow.description}</div>
               </div>
-              {flow.errors > 0 && <span className="size-1.5 shrink-0 rounded-full bg-danger" title="Has problems" />}
+              {flow.errors > 0 && <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-danger" title="Has problems" />}
             </a>
           ))}
           {list && !list.flows.length && !creating && (
@@ -153,12 +157,12 @@ export function Workflows({ name, catalog, skills, navigate, dark }) {
           )}
           {Boolean(list?.scripts.length) && (
             <>
-              <div className="px-2.5 pb-1 pt-5 text-[11px] font-semibold uppercase tracking-[0.06em] text-subtle">Scripts</div>
+              <div className="px-2.5 pb-1 pt-5 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Scripts</div>
               {list?.scripts.map((each) => (
                 <a
                   key={each.file}
                   href={`#/workflows/${each.file}`}
-                  className={cx('flex items-center gap-2.5 rounded-lg px-2.5 py-2', each.file === name ? 'bg-panel ring-1 ring-border' : 'hover:bg-hover')}
+                  className={cx('flex items-center gap-2.5 rounded-sm px-2.5 py-2', each.file === name ? 'bg-hover text-foreground shadow-[inset_2px_0_0_var(--accent)]' : 'hover:bg-hover')}
                 >
                   <FileCode2 size={15} className="text-subtle" />
                   <span className="truncate font-mono text-[12px]">{each.file}</span>
@@ -176,7 +180,7 @@ export function Workflows({ name, catalog, skills, navigate, dark }) {
           </ReactFlowProvider>
         )}
         {!name && list && !list.flows.length && (
-          <Empty icon={<Workflow size={20} />} title="Draw your first workflow">
+          <Empty figure="FIG 0.1" title="Draw your first workflow">
             A workflow is a graph of agents, commands and your reviews. Create one on the left, then run it in Claude Code with
             <code className="mx-1 font-mono text-foreground">run &lt;name&gt; on &lt;task&gt;</code>.
           </Empty>
@@ -608,11 +612,14 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
   return (
     <div className="flex h-full min-h-0">
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-5">
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-background px-5">
           <div className="min-w-24 flex-1">
-            <div className="flex items-center gap-2">
-              <h1 className="truncate text-[14px] font-semibold" title={draft.name}>{draft.name}</h1>
-              {dirty && <span className="text-[12px] text-subtle">Edited</span>}
+            <div className="flex items-baseline gap-3">
+              <h1 className="truncate text-[14px] font-medium tracking-tight" title={draft.name}>{draft.name}</h1>
+              <span className="hidden font-mono text-[10px] uppercase tracking-[0.12em] text-subtle lg:inline">
+                {draft.nodes.length} nodes · {draft.edges.length} transitions
+              </span>
+              {dirty && <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-accent">Edited</span>}
             </div>
           </div>
           <div className="relative">
@@ -620,28 +627,28 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
               type="button"
               onClick={() => setShowProblems((open) => !open)}
               className={cx(
-                'flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12.5px] font-medium cursor-pointer transition-colors',
-                problemCount ? 'text-danger hover:bg-danger-soft' : 'text-success hover:bg-success-soft',
+                'flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12px] font-medium cursor-pointer transition-colors hover:bg-hover',
+                problemCount ? 'text-danger' : 'text-muted',
               )}
             >
-              {problemCount ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
+              {problemCount ? <AlertTriangle size={13} /> : <CheckCircle2 size={13} className="text-success" />}
               {problemCount ? `${problemCount} problem${problemCount === 1 ? '' : 's'}` : 'Ready to run'}
               {check.warnings.length > 0 && <span className="text-warning">· {check.warnings.length} warning{check.warnings.length === 1 ? '' : 's'}</span>}
             </button>
             {showProblems && (check.errors.length + check.warnings.length) > 0 && (
-              <div className="absolute right-0 top-10 z-20 w-96 space-y-1.5 rounded-xl border border-border bg-panel p-3 shadow-[var(--shadow-lg)]">
+              <div className="absolute right-0 top-9 z-20 w-96 space-y-1.5 rounded-md border border-border bg-panel p-3 shadow-[var(--shadow-lg)]">
                 {check.errors.map((p) => <div key={p} className="flex gap-2 text-[12.5px] text-danger"><span>●</span>{p}</div>)}
                 {check.warnings.map((p) => <div key={p} className="flex gap-2 text-[12.5px] text-warning"><span>●</span>{p}</div>)}
               </div>
             )}
           </div>
           <CopyCommand text={`run ${draft.name} on <task>`} className="hidden w-60 xl:flex" />
-          <Button variant="primary" onClick={save} disabled={!dirty} title="Save (⌘S)"><Save size={14} /> Save</Button>
+          <Button variant="primary" size="sm" onClick={save} disabled={!dirty} title="Save (⌘S)"><Save size={13} /> Save</Button>
         </header>
         {error && <div className="border-b border-danger/25 bg-danger-soft px-5 py-2 text-[12.5px] text-danger">{error}</div>}
         <div
           ref={wrapper}
-          className="relative min-h-0 flex-1"
+          className="canvas-sheet relative min-h-0 flex-1"
           onDragOver={(event) => {
             if (event.dataTransfer.types.includes(DRAG_TYPE)) {
               event.preventDefault();
@@ -736,18 +743,8 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
             maxZoom={1.5}
             proOptions={{ hideAttribution: true }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="var(--grid)" />
+            <CanvasGrid />
             <Controls showInteractive={false} position="bottom-left" />
-            <MiniMap
-              pannable
-              zoomable
-              position="bottom-right"
-              style={{ width: 150, height: 100 }}
-              className="!rounded-xl !border !border-border !shadow-[var(--shadow)]"
-              maskColor="var(--hover)"
-              nodeColor="var(--border-strong)"
-              nodeBorderRadius={6}
-            />
           </ReactFlow>
           <Palette onAdd={addAtCenter} />
           {menu && <ContextMenu at={menu.at} items={menu.items} onClose={closeMenu} />}
@@ -793,7 +790,8 @@ function FlowEditor({ name, catalog, skills, dark, onSaved, onDeleted }) {
  */
 function Palette({ onAdd }) {
   return (
-    <div className="absolute left-4 top-4 z-10 flex flex-col gap-1 rounded-xl border border-border bg-panel/90 p-1.5 shadow-[var(--shadow-lg)] backdrop-blur">
+    <div className="absolute left-4 top-4 z-10 flex flex-col rounded-md border border-border bg-panel/85 p-1 shadow-[var(--shadow-lg)] backdrop-blur">
+      <div className="px-2 pb-1 pt-1 font-mono text-[9.5px] font-medium uppercase tracking-[0.14em] text-subtle">Add</div>
       {PALETTE.map((kind) => {
         const meta = KIND_META[kind];
         const Icon = meta.icon;
@@ -808,9 +806,9 @@ function Palette({ onAdd }) {
             }}
             onClick={() => onAdd(kind)}
             title={`Drag onto the canvas, or click to add: ${meta.label}`}
-            className="flex cursor-grab items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[12.5px] font-medium text-muted transition-colors hover:bg-hover hover:text-foreground active:cursor-grabbing"
+            className="group flex cursor-grab items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[12px] text-muted transition-colors hover:bg-hover hover:text-foreground active:cursor-grabbing"
           >
-            <span className={cx('grid size-6 place-items-center rounded-md', meta.tile)}><Icon size={13} /></span>
+            <Icon size={13} className="text-subtle group-hover:text-accent" />
             {meta.label}
           </button>
         );

@@ -23,7 +23,7 @@ test('values from steps that only run before a node when the run loops back are 
   const first = groups.filter((group) => !group.later).map((group) => group.group);
 
   assert.ok(first.includes('Implement'));
-  assert.ok(later.includes('Your review') && later.includes('Apply feedback') && later.includes('UI review'));
+  assert.ok(later.includes('Your review') && later.includes('Apply feedback') && later.includes('Fix findings'));
   assert.deepEqual(groups.map((group) => group.later), [...first.map(() => false), ...later.map(() => true)]);
   const decisions = groups.flatMap((group) => group.items).find((item) => item.ref === 'implement.decisions');
   assert.match(decisions?.hint ?? '', /calls a person might make differently/);

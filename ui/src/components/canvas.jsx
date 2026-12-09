@@ -93,7 +93,7 @@ function details(node, byId) {
       return (
         <div className="flex flex-wrap gap-1">
           <span className={chip}>{count} agent{count === 1 ? '' : 's'}</span>
-          {node.verify && <span className={chip}>{node.verify.votes} skeptics each</span>}
+          {node.verify && <span className={chip}>{node.verify.votes} {node.verify.votes === 1 ? 'skeptic' : 'skeptics'} each</span>}
         </div>
       );
     }

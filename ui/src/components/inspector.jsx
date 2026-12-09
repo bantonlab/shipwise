@@ -492,7 +492,7 @@ function ParallelSettings({ node, set, update, skills, catalog, placeholders }) 
               className="accent-[var(--accent)]"
               onChange={(e) => set({
                 verify: e.target.checked
-                  ? { field: lists[0]?.name ?? '', votes: 3, prompt: 'Check this finding against the code and try to refute it.' }
+                  ? { field: lists[0]?.name ?? '', votes: 1, prompt: 'Check this finding against the code and try to refute it.' }
                   : undefined,
               })}
             />

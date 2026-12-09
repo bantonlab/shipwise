@@ -11,7 +11,8 @@ Check out a new branch called "shipwise", then set up shipwise in this repo: fol
 ```
 
 It runs `npx -y github:bantonlab/shipwise init`, sets the models your agent can use, and
-tailors the starter skills to your repo, asking you once for what it can't tell. Setup needs
+tailors the starter skills to your repo, asking you once for what it can't tell, then opens
+the editor in your browser. Setup needs
 Node 20 or later and git.
 
 To set up without an agent, run `npx github:bantonlab/shipwise init` from the repo's root. It

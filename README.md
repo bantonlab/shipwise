@@ -15,9 +15,8 @@ your repo, with skills written for your codebase that get better with every run.
    starter skills to your repo and asks you once about anything it can't work out. It reads
    the skills and instruction files you already have (CLAUDE.md, AGENTS.md) and works around
    them without changing them, and if you already have a `tasks/` folder it leaves it alone.
-   Nothing is committed until you've reviewed the diff. Then run
-   `npx github:bantonlab/shipwise` to open the editor in your browser and see the workflows
-   you can start with: `build`, `feature` and `review`.
+   Nothing is committed until you've reviewed the diff. At the end, the editor opens in your
+   browser with the workflows you can start with: `build`, `feature` and `review`.
 
 ![The shipwise workflow editor: a workflow drawn as a graph of agent steps, reviews and loops, with the selected step's skills and prompt on the right](docs/images/workflow-editor.png)
 
@@ -131,8 +130,8 @@ Check out a new branch called "shipwise", then set up shipwise in this repo by f
 ```
 
 It runs `npx -y github:bantonlab/shipwise init`, sets the models your agent can use, and
-tailors the starter skills to your repo, asking you once for what it can't tell. It doesn't
-commit, so you can review the diff on the `shipwise` branch first, then commit it so your
+tailors the starter skills to your repo, asking you once for what it can't tell, then opens
+the editor in your browser. It doesn't commit, so you can review the diff on the `shipwise` branch first, then commit it so your
 teammates get the same workflows and skills. From there, follow steps 2–4 of the
 [Quick start](#quick-start).
 

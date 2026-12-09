@@ -41,8 +41,8 @@ step naming any other.
 
 | Workflow | What it does |
 |---|---|
-| `build` | Implement (following CLAUDE.md and the repo's skills), commit-testing, then ui-review with a handoff naming the commit. Then your review: approve and it runs commit-testing again; ask for changes and the implementer continues with your feedback. |
-| `feature` | For bigger work. A plan you approve, then the planner implements it. Commit-testing, one fresh reviewer per review skill with three skeptics per finding, and fixes by the implementer. Then ui-review and your review, as in `build`. |
+| `build` | Implement (following CLAUDE.md and the repo's skills), then one agent with commit-testing and ui-review that looks at the UI, fixes what's clearly wrong, tests and commits. Then your review: approve and it's done; ask for changes and the implementer continues with your feedback. |
+| `feature` | For bigger work. A plan you approve, then the planner implements it. Commit-testing with ui-review, as in `build`. Then three fresh reviewers (core, architecture, backend and data in one; frontend; tests) with one skeptic per finding, and fixes by the implementer. Then your review, as in `build`. |
 | `review` | Review a branch with one reviewer per review skill, keep only findings that survive skeptics, and report. Changes nothing. |
 
 Open them on the canvas to change their steps, prompts, skills or limits, or copy one as a

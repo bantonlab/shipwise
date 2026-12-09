@@ -94,12 +94,12 @@ test('an agent follows a list of skills, and older flows naming one skill still 
   assert.match(errors({ skills: ['../etc'] }), /isn't a skill name/);
 });
 
-test('the workflow-building skill\'s example passes the checks, with only the warning it explains', () => {
+test('the workflow-building skill\'s example passes the checks without warnings', () => {
   const skill = fs.readFileSync(path.join(PKG, 'templates', 'commands', 'shipwise-workflows', 'SKILL.md'), 'utf8');
   const example = skill.split('## Example')[1].match(/```json\n([\s\S]*?)```/)?.[1] ?? '';
   const check = checkFlow(JSON.parse(example), { models: ['opus'] });
   assert.deepEqual(check.errors, []);
-  assert.deepEqual(check.warnings, ['"Your review" has no changes edge, so asking for changes stops the run']);
+  assert.deepEqual(check.warnings, []);
 });
 
 test('a node may name only the repo\'s models, when the repo lists them', () => {

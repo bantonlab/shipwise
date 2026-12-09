@@ -76,8 +76,8 @@ Every node has an `id` (lowercase letters, digits and `_`; not `task` or `args`)
 - **`command`**: a shell command, `run` (required), such as `npm test`. Passes on exit 0.
   Give it `pass` and `fail` edges, or one `next` edge for either.
 - **`gate`**: a question for the person, `question` (required), with what they need to judge
-  (use placeholders). Edges: `approved` (required) and `changes` (without it, asking for
-  changes stops the run).
+  (use placeholders). Edges: `approved` (required) and `changes` (without it, the agent of
+  the step before the gate makes the changes asked for, and the gate is asked again).
 
 ### Placeholders
 
@@ -140,5 +140,7 @@ times; then I review."
 }
 ```
 
-`check` warns that the gate has no `changes` edge; that's meant here (asking for changes
-stops the run). Add a `changes` edge to a `continue` agent to loop back instead.
+The gate has no `changes` edge, so changes asked for there go to the agent of the step
+before it (here the fixer, or the implementer if no fix ran), and the gate is asked again; the
+`test` node doesn't run again. To control that loop (a set prompt, the tests after it, a `max`), add a
+`changes` edge to a `continue` agent.

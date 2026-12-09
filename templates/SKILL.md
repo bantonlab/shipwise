@@ -137,19 +137,63 @@ Run its `run` with Bash. The output is `{ "exitCode": <code>, "output": <the las
 
 Set the run's status to `waiting`. Show the person the node's title, a recap (one line per
 finished step: `- <title> (<outcome>): <first line of its summary>`), and its `question`,
-filled. Ask with AskUserQuestion when you have it (options "Approve" and "Request changes"),
-or in the chat. Wait for their real answer; never answer a gate yourself.
+filled. Then ask `Approve, or say what to change?`, saying where each answer goes, from the
+gate's edges:
+
+- **Approve:** with the `approved` edge to an `end` node, `Finish the run.`; otherwise
+  `Go on to "<its target's title>".`
+- **Request changes:** `Type what to change, or pick this and you'll be asked.`, then where
+  the feedback goes:
+  - with a `changes` edge, `Then "<its target's title>" takes your feedback.`, or, when the
+    edge has used up its `max`,
+    `Its <max> tries are used up, so you'll be asked where to go.`;
+  - with none, `Then "<the title of the latest agent step before the gate>" makes the changes, and you're asked again.`
+    (`Then a new agent makes the changes, and you're asked again.` when no agent step ran).
+
+Ask with AskUserQuestion when you have it: those two options, labeled "Approve" and
+"Request changes", each with its line as the description. Without it, ask in the chat, with
+one line per answer (`- Approve: <line>`). Wait for their real answer; never answer a gate
+yourself.
+
+Only "Approve" (or a plain yes in the chat) approves. Any other answer asks for changes, and
+its words are the feedback: a typed answer, notes added to an option, or a reply in the chat.
+When they picked "Request changes" without saying what, ask in the chat `What should change?`
+and wait; that reply is the feedback. Never ask the gate again before acting on feedback, and
+never treat feedback as a comment to acknowledge. If what they said is to stop the run, stop it
+(`Stopped by the person running it.`).
+
 The output is `{ "approved": true or false, "feedback": "<what they said>" }`.
-**Outcome:** `approved`, or `changes`.
+**Outcome:** `approved`, or `changes`. With `changes` and no `changes` edge, see
+[Changes with no edge](#changes-with-no-edge).
+
+### Changes with no edge
+
+When a gate's outcome is `changes` and no edge leaves it for that (not even `next`), the
+changes are still made, and the gate is asked again:
+
+1. Add a step for the changes: `node` the gate's id, `kind` `agent`, `title`
+   `<gate title>: your changes`, status `running`.
+2. Give the feedback to the agent of the latest `agent` step before the gate: continue it
+   (its id is in the step) with `Next step of the "<workflow>" workflow: the changes asked for at "<gate title>".`,
+   then the body below and the reply format. With no such step, start a fresh agent with
+   parts 1, 2 and 4 to 7 of a fresh prompt, titled `The changes asked for at "<gate title>"`,
+   with the body as its prompt. The body:
+   `The person reviewing asked for these changes:` and a blank line, the feedback, a blank line, then
+   `Make them, and check your work the way this workflow's earlier steps did (tests, commits). If you can't, say why.`
+3. Record its output and agent id in the step, outcome `next`, and go back to the gate: a new
+   step for it, with its recap and question as before.
+
+Edges aren't counted for this loop and it has no `max`; it ends when the person approves or
+stops the run.
 
 ### Which edge
 
 From the node's edges, take the one whose `on` is the outcome; if none, the one whose `on` is
 `next`. Then:
 
-- **No edge:** after a gate answered `changes`, the run is `stopped`
-  (`Changes were asked for at "<title>", and the workflow has no changes edge, so it stopped.`).
-  Otherwise it's `stuck` (`"<title>" ended with <outcome>, and no edge leaves it for that.`).
+- **No edge:** after a gate answered `changes`, follow
+  [Changes with no edge](#changes-with-no-edge). Otherwise the run is `stuck`
+  (`"<title>" ended with <outcome>, and no edge leaves it for that.`).
 - **Count it** in the record's `taken`. When the edge has a `max` and this would be take
   number `max + 1`, the run is `stuck`:
   `"<from>" → "<to>" (<on>) has run its <max> tries. Pick where to go: retry "<to>" anyway, go somewhere else, or stop.`

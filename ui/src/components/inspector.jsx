@@ -414,7 +414,7 @@ export function NodeInspector({ flow, node, update, remove, skills, catalog, pro
         <Section title="Your review">
           <TemplateField
             label="Question"
-            hint="Claude Code asks you this, with a recap of the run. You approve or ask for changes."
+            hint="Your agent asks you this, with a recap of the run. You approve or ask for changes; with no changes edge, the agent before this makes them and asks again."
             value={node.question ?? ''}
             onChange={(question) => set({ question })}
             placeholders={placeholders}
